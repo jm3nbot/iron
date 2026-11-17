@@ -5247,3 +5247,72 @@ select:focus-visible {
 .delete-branch-content footer .delete-confirm { background: var(--copper); border-color: var(--copper); color: var(--ink-raised); }
 .delete-branch-content .delete-error { color: var(--danger); }
 @media (max-width: 640px) { .item-line > .drag-handle { display: none; } }
+
+.item-title-fit {
+  position: relative;
+  min-width: 1ch;
+  max-width: 88ch;
+  font: 14px/1.5 var(--serif);
+}
+
+.item-title-fit > span {
+  display: block;
+  visibility: hidden;
+  white-space: pre;
+  overflow: hidden;
+  padding-inline-end: 1px;
+  border-bottom: 1px solid transparent;
+}
+
+.item-title-fit.bold > span { font-weight: 700; }
+
+.item-copy .item-title-fit > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  font-size: inherit;
+}
+
+.item-copy:has(.subpoint-progress) { gap: 5px; }
+.date-field-icon { display: block; margin: 2px 3px; }
+.date-field:focus-within { outline: 1px solid var(--copper); }
+.date-field input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  padding: 0;
+  cursor: pointer;
+}
+
+.branch-toggle {
+  flex: 0 0 30px;
+  display: grid;
+  place-items: center;
+  min-height: 28px;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--copper-light);
+  cursor: pointer;
+}
+
+.branch-toggle:hover { background: rgba(166, 95, 56, .08); }
+.branch-toggle svg { transition: transform 140ms ease-out; }
+.branch-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.item-line[data-branch-toggle] .line-tools { right: 36px; }
+.line-list > .sub-point,
+.group-body > .sub-point { animation: branch-reveal 150ms ease-out both; }
+
+@keyframes branch-reveal {
+  from { opacity: .35; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .branch-toggle svg { transition: none; }
+  .line-list > .sub-point,
+  .group-body > .sub-point { animation: none; }
+}

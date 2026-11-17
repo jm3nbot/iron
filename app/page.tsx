@@ -1444,6 +1444,30 @@ export default function Home() {
   }, [activeView, archiveViewItems, query, sortMode]);
 
   const branchLayouts = useMemo(() => getBranchLayouts(activeItems), [activeItems]);
+  const [foldedBranches, setFoldedBranches] = useState<Set<string>>(() => new Set());
+  const toggleBranch = (id: string) => {
+    setFoldedBranches(current => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const hiddenBranchItems = useMemo(() => {
+    const hidden = new Set<string>();
+    if (query.trim()) return hidden;
+    let foldedDepth = Infinity;
+    for (const item of activeItems) {
+      const depth = branchLayouts.get(item.id)!.depth;
+      if (depth > foldedDepth) {
+        hidden.add(item.id);
+      } else {
+        foldedDepth = foldedBranches.has(item.id) ? depth : Infinity;
+      }
+    }
+    return hidden;
+  }, [activeItems, branchLayouts, foldedBranches, query]);
+
 
   const dailySearchResults = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -2267,15 +2291,20 @@ export default function Home() {
                   <span>{activeItems.length + dailySearchResults.length} lines</span>
                 </span>
               </div>
-              {activeItems.map((item) => (
+              {activeItems.filter(item => !hiddenBranchItems.has(item.id)).map((item) => (
                 <ItemLine
                   key={item.id}
                   item={item}
                   branch={branchLayouts.get(item.id)!}
+                  branchFolded={!query.trim() && foldedBranches.has(item.id)}
+                  onToggleBranch={query.trim() ? undefined : () => toggleBranch(item.id)}
                   selected={selectedIds.has(item.id)}
                   updateItem={updateItem}
                   deleteItem={deleteItem}
-                  addSubItem={() => createSubItem(item)}
+                  addSubItem={() => {
+                    if (foldedBranches.has(item.id)) toggleBranch(item.id);
+                    createSubItem(item);
+                  }}
                   onShare={() => {
                     void loadCollaborations().catch(() => undefined);
                     setShareTarget(item);
@@ -2450,15 +2479,20 @@ export default function Home() {
                   </div>
                   {!collapsed.has(name) && (
                     <div className="group-body">
-                      {groupItems.map((item) => (
+                      {groupItems.filter(item => !hiddenBranchItems.has(item.id)).map((item) => (
                         <ItemLine
                           key={item.id}
                           item={item}
                           branch={branchLayouts.get(item.id)!}
+                          branchFolded={!query.trim() && foldedBranches.has(item.id)}
+                          onToggleBranch={query.trim() ? undefined : () => toggleBranch(item.id)}
                           selected={selectedIds.has(item.id)}
                           updateItem={updateItem}
                           deleteItem={deleteItem}
-                          addSubItem={() => createSubItem(item)}
+                          addSubItem={() => {
+                            if (foldedBranches.has(item.id)) toggleBranch(item.id);
+                            createSubItem(item);
+                          }}
                           onShare={() => {
                             void loadCollaborations().catch(() => undefined);
                             setShareTarget(item);
@@ -4546,6 +4580,8 @@ function InlineAdd({ onAdd }: { onAdd: (value: string) => void }) {
 function ItemLine({
   item,
   branch,
+  branchFolded,
+  onToggleBranch,
   selected,
   updateItem,
   deleteItem,
@@ -4559,6 +4595,8 @@ function ItemLine({
 }: {
   item: Item;
   branch: BranchLayout;
+  branchFolded: boolean;
+  onToggleBranch?: () => void;
   selected: boolean;
   updateItem: (id: string, patch: Patch, baseline?: Item) => void;
   deleteItem: (item: Item) => void;
@@ -4670,8 +4708,9 @@ function ItemLine({
 
   return (
     <article
-      className={`item-line ${item.completed ? "completed" : ""} ${branch.depth > 0 ? "sub-point" : ""} ${branch.childCount ? "has-subpoints" : ""} ${selected ? "selected-item" : ""}`}
+      className={`item-line ${item.completed ? "completed" : ""} ${branch.depth > 0 ? "sub-point" : ""} ${branch.childCount && !branchFolded ? "has-subpoints" : ""} ${selected ? "selected-item" : ""}`}
       data-item-id={item.id}
+      data-branch-toggle={branch.childCount > 0 && Boolean(onToggleBranch) ? true : undefined}
       style={{ "--indent": branch.depth } as React.CSSProperties}
       draggable
       onMouseEnter={() => setHovered(true)}
@@ -4689,7 +4728,7 @@ function ItemLine({
         <span key={offset} className="branch-rail branch-continuation" aria-hidden="true" style={{ "--branch-offset": offset } as React.CSSProperties} />
       ))}
       {branch.depth > 0 && <span className={`branch-rail branch-join ${branch.lastChild ? "last-child" : ""}`} aria-hidden="true" />}
-      {branch.childCount > 0 && <span className="branch-stem" aria-hidden="true" />}
+      {branch.childCount > 0 && !branchFolded && <span className="branch-stem" aria-hidden="true" />}
       <button className="drag-handle" style={{ "--drag-offset": branch.depth } as React.CSSProperties} aria-label={`Reorder ${item.content}`}>⠿</button>
       <button
         className="check"
@@ -4701,24 +4740,37 @@ function ItemLine({
       </button>
       <div className="item-main">
         <div className="item-copy">
-          <input
-            aria-label={`Edit ${item.content}`}
-            className={item.bold ? "bold" : ""}
-            style={{
-              width: `${Math.max(12, Math.min(88, draft.length * 2 + 4))}ch`,
-            }}
-            value={draft}
-            onChange={(event) => setTextEdit((previous) => ({ value: event.target.value, base: previous?.base ?? item }))}
-            onBlur={(event) => {
-              if (event.currentTarget.dataset.cancelEdit) { delete event.currentTarget.dataset.cancelEdit; return; }
-              commit();
-            }}
-            onKeyDown={onKeyDown}
-          />
+          <span className={`item-title-fit ${item.bold ? "bold" : ""}`}>
+            <span aria-hidden="true">{draft}</span>
+            <input
+              aria-label={`Edit ${item.content}`}
+              className={item.bold ? "bold" : ""}
+              value={draft}
+              onChange={(event) => setTextEdit((previous) => ({ value: event.target.value, base: previous?.base ?? item }))}
+              onBlur={(event) => {
+                if (event.currentTarget.dataset.cancelEdit) { delete event.currentTarget.dataset.cancelEdit; return; }
+                commit();
+              }}
+              onKeyDown={onKeyDown}
+            />
+          </span>
           {branch.childCount > 0 && (
             <span className="subpoint-progress" aria-label={`${branch.completedChildren} of ${branch.childCount} subpoints complete`}>
               {branch.completedChildren}/{branch.childCount}
             </span>
+          )}
+          {branch.childCount > 0 && onToggleBranch && (
+            <button
+              type="button"
+              className="branch-toggle"
+              aria-expanded={!branchFolded}
+              aria-label={`${branchFolded ? "Show" : "Hide"} subpoints for ${item.content}`}
+              onClick={onToggleBranch}
+            >
+              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path d="m6 4 4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
           )}
         </div>
         {(item.links ?? []).length > 0 && (
@@ -4742,7 +4794,12 @@ function ItemLine({
             {item.priority === "none" ? "No priority" : item.priority}
           </button>
           <label className={`date-field ${item.dueDate ? "has-date" : ""} ${state?.tone ?? ""}`}>
-            <span>{state?.label ?? "Set date"}</span>
+            {state?.label ? <span>{state.label}</span> : (
+              <svg className="date-field-icon" aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round">
+                <rect x="2" y="3.5" width="12" height="11" rx="2" />
+                <path d="M5 2v3m6-3v3M2 7h12" />
+              </svg>
+            )}
             <input
               aria-label={`Due date for ${item.content}`}
               type="date"
