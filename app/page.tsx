@@ -4614,6 +4614,47 @@ function ItemLine({
   const [noteEdit, setNoteEdit] = useState<{ value: string; base: Item } | null>(null);
   const noteDraft = noteEdit?.value ?? item.note ?? "";
   const [hovered, setHovered] = useState(false);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdOrigin = useRef<{ x: number; y: number } | null>(null);
+  const heldBranch = useRef(false);
+
+  const cancelHold = useCallback(() => {
+    if (holdTimer.current !== null) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+    holdOrigin.current = null;
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("pointerup", cancelHold);
+    window.addEventListener("pointercancel", cancelHold);
+    window.addEventListener("blur", cancelHold);
+    return () => {
+      cancelHold();
+      window.removeEventListener("pointerup", cancelHold);
+      window.removeEventListener("pointercancel", cancelHold);
+      window.removeEventListener("blur", cancelHold);
+    };
+  }, [cancelHold]);
+
+  // A stationary hold toggles once. Movement yields to dragging or scrolling.
+  const startBranchHold = (event: ReactPointerEvent<HTMLElement>) => {
+    cancelHold();
+    heldBranch.current = false;
+    if (!onToggleBranch || !branch.childCount || !event.isPrimary || event.button !== 0) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest("button, a, select, textarea, label, input:not(.item-title-fit input)")) return;
+    event.stopPropagation();
+    holdOrigin.current = { x: event.clientX, y: event.clientY };
+    holdTimer.current = setTimeout(() => {
+      holdTimer.current = null;
+      holdOrigin.current = null;
+      heldBranch.current = true;
+      onToggleBranch();
+    }, 450);
+  };
+
   const state = dueState(item.dueDate);
 
   useEffect(() => {
@@ -4715,8 +4756,33 @@ function ItemLine({
       draggable
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      onDoubleClick={openNoteOnDoubleClick}
-      onDragStart={onDragStart}
+      onPointerDown={startBranchHold}
+      onPointerMove={(event) => {
+        const origin = holdOrigin.current;
+        if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 8) cancelHold();
+      }}
+      onPointerLeave={cancelHold}
+      onPointerUp={cancelHold}
+      onPointerCancel={cancelHold}
+      onClickCapture={(event) => {
+        if (heldBranch.current) {
+          event.preventDefault();
+          event.stopPropagation();
+          heldBranch.current = false;
+        }
+      }}
+      onContextMenu={(event) => {
+        cancelHold();
+        if (heldBranch.current) event.preventDefault();
+      }}
+      onDoubleClick={(event) => {
+        if (!heldBranch.current) openNoteOnDoubleClick(event);
+      }}
+      onDragStart={(event) => {
+        cancelHold();
+        if (heldBranch.current) event.preventDefault();
+        else onDragStart();
+      }}
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
         event.preventDefault();
