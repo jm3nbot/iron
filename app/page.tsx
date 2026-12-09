@@ -1022,10 +1022,43 @@ export default function Home() {
     [],
   );
 
+  const placeholderKey = useCallback((id: string) =>
+    `ink-and-iron-untouched:${session?.user.id ?? ""}:${id}`, [session?.user.id]);
+
+  const markItemTouched = useCallback((id: string) => {
+    try { localStorage.removeItem(placeholderKey(id)); } catch { /* Keep normal archiving available. */ }
+  }, [placeholderKey]);
+
   const updateItem = useCallback(
     (id: string, patch: Patch, baseline?: Item) => {
       const current = itemsRef.current;
       const target = current.find((item) => item.id === id);
+      const branch = getBranchItems(current, [id]);
+      if (patch.archived === true && target && !target.archived && branch.length === 1) {
+        try {
+          const original = localStorage.getItem(placeholderKey(id));
+          if (original === target.content && !target.note && !target.links.length &&
+              !target.completed && target.priority === "none" && !target.dueDate && !target.bold) {
+            const sync = getWorkspaceSync();
+            if (sync) {
+              sync.enqueue("DELETE", id, {}, target);
+              const next = current.filter(item => item.id !== id);
+              itemsRef.current = next;
+              setItems(next);
+              cacheItems(next);
+              markItemTouched(id);
+              void flushPending();
+              return;
+            }
+          }
+        } catch {
+          // Archive normally if durable deletion cannot be queued.
+        }
+      }
+      if (Object.keys(patch).some(key => !["position", "archived", "archivedAt"].includes(key) &&
+          JSON.stringify(target?.[key as keyof Item]) !== JSON.stringify(patch[key as keyof Patch]))) {
+        markItemTouched(id);
+      }
       let effectivePatch = patch;
       if (target && patch.completed === true && !target.completed) {
         const siblingPositions = current
@@ -1063,7 +1096,7 @@ export default function Home() {
       setItems(next);
       cacheItems(next);
     },
-    [cacheItems, sendPatch],
+    [cacheItems, flushPending, getWorkspaceSync, markItemTouched, placeholderKey, sendPatch],
   );
 
   const createItem = useCallback(
@@ -1075,6 +1108,7 @@ export default function Home() {
       indent = 0,
       positionOverride: number | null = null,
       parentId: string | null = null,
+      placeholder = false,
     ) => {
       const clean = content.trim();
       if (!clean) return;
@@ -1115,6 +1149,9 @@ export default function Home() {
         setSyncNotice("Browser storage is unavailable. This line was not added—copy it somewhere safe and try again.");
         return false;
       }
+      if (placeholder) {
+        try { localStorage.setItem(placeholderKey(optimistic.id), displayContent); } catch { /* Fall back to archiving. */ }
+      }
       if (parentId) updateItem(parentId, { completed: false });
       const next = [...itemsRef.current, optimistic];
       itemsRef.current = next;
@@ -1123,7 +1160,7 @@ export default function Home() {
       void flushPending();
       return true;
     },
-    [cacheItems, flushPending, getWorkspaceSync, items, session?.user.id, updateItem, username],
+    [cacheItems, flushPending, getWorkspaceSync, items, session?.user.id, updateItem, username, placeholderKey],
   );
 
   const createSubItem = useCallback(
@@ -1175,6 +1212,7 @@ export default function Home() {
         Math.min(3, parentDepth + 1),
         insertionIndex,
         parent.id,
+        true,
       );
     },
     [cacheItems, createItem, sendPatch],
@@ -1761,7 +1799,7 @@ export default function Home() {
       return;
     }
     if (view === "archive" || view === "agenda" || view === "daily") return;
-    void createItem("New item", view, "");
+    void createItem("New item", view, "", null, 0, null, null, true);
   };
 
   const openOriginalItem = useCallback((item: Item) => {
@@ -2230,7 +2268,7 @@ export default function Home() {
                     onSubmit={(event) => {
                       event.preventDefault();
                       if (!newProject.trim()) return;
-                      void createItem("First action", "projects", newProject.trim());
+                      void createItem("First action", "projects", newProject.trim(), null, 0, null, null, true);
                       setNewProject("");
                       setShowNewProject(false);
                     }}
@@ -2248,7 +2286,7 @@ export default function Home() {
                     onSubmit={(event) => {
                       event.preventDefault();
                       if (!newCollection.trim()) return;
-                      void createItem("First item", "library", newCollection.trim());
+                      void createItem("First item", "library", newCollection.trim(), null, 0, null, null, true);
                       setNewCollection("");
                       setShowNewCollection(false);
                     }}
@@ -2260,7 +2298,7 @@ export default function Home() {
                   <button onClick={() => setShowNewCollection(true)}>+ New collection</button>
                 )
               ) : !query && activeView !== "archive" && (
-                <button onClick={() => void createItem("New thought", activeView as Section)}>Add a line</button>
+                <button onClick={() => void createItem("New thought", activeView as Section, "", null, 0, null, null, true)}>Add a line</button>
               )}
             </div>
           ) : query ||
@@ -2296,6 +2334,7 @@ export default function Home() {
                   key={item.id}
                   item={item}
                   branch={branchLayouts.get(item.id)!}
+                  markTouched={() => markItemTouched(item.id)}
                   branchFolded={!query.trim() && foldedBranches.has(item.id)}
                   onToggleBranch={query.trim() ? undefined : () => toggleBranch(item.id)}
                   selected={selectedIds.has(item.id)}
@@ -2484,7 +2523,8 @@ export default function Home() {
                           key={item.id}
                           item={item}
                           branch={branchLayouts.get(item.id)!}
-                          branchFolded={!query.trim() && foldedBranches.has(item.id)}
+                          markTouched={() => markItemTouched(item.id)}
+                  branchFolded={!query.trim() && foldedBranches.has(item.id)}
                           onToggleBranch={query.trim() ? undefined : () => toggleBranch(item.id)}
                           selected={selectedIds.has(item.id)}
                           updateItem={updateItem}
@@ -2523,7 +2563,7 @@ export default function Home() {
                     onSubmit={(event) => {
                       event.preventDefault();
                       if (!newProject.trim()) return;
-                      void createItem("First action", "projects", newProject.trim());
+                      void createItem("First action", "projects", newProject.trim(), null, 0, null, null, true);
                       setNewProject("");
                       setShowNewProject(false);
                     }}
@@ -2542,7 +2582,7 @@ export default function Home() {
                     onSubmit={(event) => {
                       event.preventDefault();
                       if (!newCollection.trim()) return;
-                      void createItem("First item", "library", newCollection.trim());
+                      void createItem("First item", "library", newCollection.trim(), null, 0, null, null, true);
                       setNewCollection("");
                       setShowNewCollection(false);
                     }}
@@ -4578,6 +4618,7 @@ function InlineAdd({ onAdd }: { onAdd: (value: string) => void }) {
 }
 
 function ItemLine({
+  markTouched,
   item,
   branch,
   branchFolded,
@@ -4595,6 +4636,7 @@ function ItemLine({
 }: {
   item: Item;
   branch: BranchLayout;
+  markTouched: () => void;
   branchFolded: boolean;
   onToggleBranch?: () => void;
   selected: boolean;
@@ -4652,7 +4694,7 @@ function ItemLine({
       holdOrigin.current = null;
       heldBranch.current = true;
       onToggleBranch();
-    }, 450);
+    }, 250);
   };
 
   const state = dueState(item.dueDate);
@@ -4812,7 +4854,10 @@ function ItemLine({
               aria-label={`Edit ${item.content}`}
               className={item.bold ? "bold" : ""}
               value={draft}
-              onChange={(event) => setTextEdit((previous) => ({ value: event.target.value, base: previous?.base ?? item }))}
+              onChange={(event) => {
+                  markTouched();
+                  setTextEdit((previous) => ({ value: event.target.value, base: previous?.base ?? item }));
+                }}
               onBlur={(event) => {
                 if (event.currentTarget.dataset.cancelEdit) { delete event.currentTarget.dataset.cancelEdit; return; }
                 commit();
