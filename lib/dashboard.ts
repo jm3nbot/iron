@@ -52,6 +52,7 @@ export function placeSlots(slots: Slot[]) {
 
 export type Timer = {
   itemId: string | null;
+  stepId?: string;
   total: number;
   remaining: number;
   started: number | null;
@@ -71,4 +72,39 @@ export function focusChoices<T extends { id: string; parentId: string | null; co
   const available = ordered.filter(t => !t.completed && !t.archived);
   const parents = new Set(available.map(item => item.parentId));
   return available.filter(item => !parents.has(item.id));
+}
+
+type FocusNode = { id: string; parentId: string | null; completed: boolean; section: string; groupName: string };
+
+// Only a terminal step can be checked in a focus session. Keep the tree order
+// and ignore stale cross-project links and cycles from older workspaces.
+export function focusSteps<T extends FocusNode>(tasks: T[], root: T | undefined) {
+  const steps: T[] = [];
+  if (!root) return steps;
+  const children = new Map<string, T[]>();
+  for (const task of tasks) {
+    if (!task.parentId || task.section !== root.section || task.groupName !== root.groupName) continue;
+    const group = children.get(task.parentId) ?? [];
+    group.push(task);
+    children.set(task.parentId, group);
+  }
+  const seen = new Set([root.id]);
+  const visit = (task: T) => {
+    if (seen.has(task.id)) return;
+    seen.add(task.id);
+    const nested = children.get(task.id);
+    if (nested?.some(child => !child.completed) && !task.completed) nested.forEach(visit);
+    else steps.push(task);
+  };
+  children.get(root.id)?.forEach(visit);
+  return steps;
+}
+
+export function focusTarget<T extends { id: string; completed: boolean }>(
+  tasks: T[], timer: Pick<Timer, "itemId"> | null, choice?: string, latest?: string | null, fallback?: T,
+) {
+  const open = (id?: string | null) => tasks.find(t => t.id === id && !t.completed);
+  // Never switch an active timer to another task when its source disappears.
+  if (timer) return open(timer.itemId);
+  return open(choice) ?? open(latest) ?? fallback ?? tasks.find(t => !t.completed);
 }

@@ -195,3 +195,13 @@ test("idempotent create retries do not absorb intervening remote changes into la
   });
   assert.equal(sync.conflicts().length, 1);
 });
+
+test("a stale offline edit cannot display a remotely deleted line, but remains recoverable", async () => {
+  const sync = new WorkspaceSync(new MemoryStorage(), "owner");
+  sync.enqueue("PATCH", "line", { note: "Keep this edit" }, line());
+  assert.deepEqual(sync.merge([]), []);
+  assert.equal(sync.pending()[0].payload.note, "Keep this edit");
+  await sync.flush(async () => ({ conflict: true, remote: null }));
+  assert.equal(sync.conflicts()[0].payload.note, "Keep this edit");
+  assert.deepEqual(sync.merge([]), []);
+});

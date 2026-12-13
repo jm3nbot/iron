@@ -82,7 +82,9 @@ export class WorkspaceSync<T extends { id: string }> {
       if (write.method === "DELETE") {
         merged.delete(write.id);
       } else {
-        const base = merged.get(write.id) ?? write.base;
+        // A queued patch is recoverable in the outbox, but it must never
+        // display a line missing from the shared snapshot as a new line.
+        const base = merged.get(write.id) ?? (write.method === "POST" ? write.base : undefined);
         if (base) merged.set(write.id, { ...base, ...write.payload, id: write.id });
       }
     }

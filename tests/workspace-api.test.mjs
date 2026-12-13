@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
-import { conflictingFields } from "../lib/workspace-conflicts.ts";
+import * as conflicts from "../lib/workspace-conflicts.ts";
 
 // Execute the actual route handlers with an in-memory Supabase boundary. No live writes.
 const compiled = ts.transpileModule(readFileSync(new URL("../app/api/items/route.ts", import.meta.url), "utf8"), {
@@ -60,7 +60,7 @@ function fixture(initial = [row()]) {
   const exports = {};
   new Function("require", "exports", compiled)((name) => {
     if (name === "@supabase/supabase-js") return {createClient:()=>client};
-    if (name === "@/lib/workspace-conflicts") return {conflictingFields};
+    if (name === "@/lib/workspace-conflicts") return conflicts;
     if (name === "@/lib/supabase-config") return {supabaseUrl:"http://test.invalid",supabasePublishableKey:"test"};
     throw new Error(name);
   }, exports);
@@ -130,4 +130,15 @@ test("deleted lines are never recreated by queued edits; duplicate deletes are s
 test("unauthenticated workspace reads are rejected", async () => {
   const f=fixture();
   assert.equal((await f.api.GET(new Request("http://test.invalid/api/items"))).status,401);
+});
+
+test("archive then delete accepts a UTC timestamp round trip but protects newer changes", async () => {
+  const f = fixture([{...row(), archived:true, archived_at:"2026-12-13T14:23:54.123+00:00"}]);
+  const base = {...(await snapshot(f)).items[0], archivedAt:"2026-12-13T14:23:54.123Z"};
+  const remove = base => f.api.DELETE(request("DELETE", {id:base.id,base}));
+  assert.equal((await remove({...base, archivedAt:"2026-12-13T14:23:53.123Z"})).status, 409);
+  assert.equal((await remove({...base, content:"obsolete"})).status, 409);
+  assert.equal(f.rows().length, 1);
+  assert.equal((await remove(base)).status, 200);
+  assert.equal(f.rows().length, 0);
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { clockLabel, focusChoices, minutesOfDay, placeSlots, timeLabel, timeLeft } from "../lib/dashboard.ts";
+import { clockLabel, focusChoices, focusSteps, focusTarget, minutesOfDay, placeSlots, timeLabel, timeLeft } from "../lib/dashboard.ts";
 
 test("focus uses elapsed time across reloads, pausing and resuming without drifting", () => {
   const timer = { total: 60000, remaining: 60000, started: 1000, itemId: null };
@@ -48,4 +48,25 @@ test("overlapping blocks share space, reuse columns and return to full width at 
   assert.equal(late.to, 1440);
   assert.equal(late.to - late.from, 30);
   assert.equal(timeLabel(late.slot.start), "11:59 PM");
+});
+
+test("active timers keep their task, then explicit choices win over recent sessions", () => {
+  const tasks = [{id:"first"}, {id:"recent"}, {id:"picked"}, {id:"done", completed:true}];
+  const timer = { itemId: "recent" };
+  assert.equal(focusTarget(tasks, timer, "picked").id, "recent");
+  assert.equal(focusTarget(tasks, {itemId:"removed"}), undefined);
+  assert.equal(focusTarget(tasks, null, "picked", "recent").id, "picked");
+  assert.equal(focusTarget(tasks, null, undefined, "recent").id, "recent");
+  assert.equal(focusTarget(tasks, null, undefined, "done").id, "first");
+});
+
+test("parent sessions expose real subtasks in order, across nested levels and stale links", () => {
+  const task = (id,parentId=null) => ({ id, parentId, completed:false, section:"projects", groupName:"A" });
+  const root = task("project");
+  const tasks = [root, task("branch","project"), task("one","branch"),
+    {...task("two","project"),completed:true}, {...task("other","project"),groupName:"B"}];
+  assert.deepEqual(focusSteps(tasks,root).map(t=>t.id), ["one","two"]);
+  assert.deepEqual(focusSteps(tasks,tasks[2]), []);
+  root.parentId = "branch";
+  assert.deepEqual(focusSteps(tasks,root).map(t=>t.id), ["one","two"]);
 });

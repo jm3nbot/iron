@@ -1160,27 +1160,6 @@ select:focus-visible {
   letter-spacing: .04em;
 }
 
-.note-indicator {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 1px solid rgba(166,95,56,.28);
-  border-radius: 50%;
-  background: rgba(166,95,56,.07);
-  color: var(--copper-light);
-  cursor: pointer;
-  font-size: 9px;
-  transition: transform 120ms ease, background 120ms ease, border-color 120ms ease;
-}
-
-.note-indicator:hover {
-  border-color: rgba(166,95,56,.55);
-  background: rgba(166,95,56,.13);
-  transform: translateY(-1px) scale(1.08);
-}
-
 .shared-indicator {
   display: inline-flex;
   align-items: center;
@@ -1235,7 +1214,7 @@ select:focus-visible {
 .item-note {
   position: relative;
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) 22px;
+  grid-template-columns: 18px minmax(0, 1fr) 22px;
   align-items: start;
   gap: 8px;
   margin-top: 8px;
@@ -1245,14 +1224,7 @@ select:focus-visible {
   animation: note-in 150ms ease both;
 }
 
-.item-note > span {
-  padding-top: 3px;
-  color: var(--copper-light);
-  font-size: 7px;
-  font-weight: 700;
-  letter-spacing: .11em;
-  text-transform: uppercase;
-}
+.item-note > svg { margin-top: 4px; color: var(--copper-light); }
 
 .item-note textarea {
   width: 100%;
@@ -1263,7 +1235,7 @@ select:focus-visible {
   color: var(--paper-muted);
   outline: none;
   resize: vertical;
-  font: italic 12px/1.45 var(--serif);
+  font: 14px/1.5 var(--ui);
 }
 
 .item-note textarea::placeholder {
@@ -2827,50 +2799,6 @@ select:focus-visible {
   background: rgba(251,250,246,.58);
 }
 
-.daily-signal {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(3, auto) minmax(110px, 1fr);
-  align-items: center;
-  overflow: hidden;
-  border-bottom: 1px solid var(--steel);
-}
-
-.daily-signal::after {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 -25%;
-  width: 18%;
-  background: linear-gradient(90deg, transparent, rgba(255,255,255,.5), transparent);
-  animation: agenda-signal 8s ease-in-out infinite;
-  pointer-events: none;
-}
-
-.daily-signal > span {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-  padding: 10px 13px;
-  border-right: 1px solid var(--iron);
-  color: var(--paper-faint);
-  font-size: 8px;
-}
-
-.daily-signal strong {
-  color: var(--paper);
-  font: 600 14px/1 var(--serif);
-}
-
-.daily-signal > i {
-  padding: 0 13px;
-  color: var(--copper-light);
-  font-size: 7px;
-  font-style: normal;
-  letter-spacing: .11em;
-  text-align: right;
-  text-transform: uppercase;
-}
-
 .daily-list-head,
 .daily-manage-head,
 .daily-tracker-head {
@@ -2918,11 +2846,6 @@ select:focus-visible {
   transform: translateX(2px);
 }
 
-.daily-row.departing {
-  opacity: 0;
-  transform: translateX(18px) scale(.985);
-}
-
 .daily-check {
   display: grid;
   place-items: center;
@@ -2952,12 +2875,6 @@ select:focus-visible {
 
 .daily-check:hover span {
   border-color: var(--success);
-}
-
-.daily-row-index {
-  color: var(--paper-faint);
-  font: 8px/1 var(--rail-serif);
-  letter-spacing: .05em;
 }
 
 .daily-row-copy {
@@ -4911,19 +4828,6 @@ select:focus-visible {
   }
 
   .daily-date {
-    display: none;
-  }
-
-  .daily-signal {
-    grid-template-columns: repeat(3, 1fr);
-  }
-
-  .daily-signal > span {
-    justify-content: center;
-    padding-inline: 5px;
-  }
-
-  .daily-signal > i {
     display: none;
   }
 

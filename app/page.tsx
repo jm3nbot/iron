@@ -360,7 +360,7 @@ function priorityWeight(priority: Priority) {
 }
 
 function sortItems(a: Item, b: Item) {
-  return a.position - b.position || a.createdAt.localeCompare(b.createdAt);
+  return a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
 }
 
 function compareVisibleItems(a: Item, b: Item, mode: SortMode) {
@@ -538,7 +538,11 @@ export default function Home() {
     [session?.user.id],
   );
 
+  const dailyRead = useRef(0);
+  const dailyWrites = useRef(new Set<string>());
+  const [savingDaily, setSavingDaily] = useState<Set<string>>(new Set());
   const loadDaily = useCallback(async () => {
+    const read = ++dailyRead.current;
     const response = await authenticatedFetch("/api/daily", { cache: "no-store" });
     if (!response.ok) throw new Error("Daily load failed");
     const data = (await response.json()) as {
@@ -546,10 +550,11 @@ export default function Home() {
       completions: DailyCompletion[];
       exclusions: DailyExclusion[];
     };
+    if (read !== dailyRead.current || dailyWrites.current.size || authUserRef.current !== workspaceUserId) return;
     setDailyItems(data.items);
     setDailyCompletions(data.completions);
     setDailyExclusions(data.exclusions ?? []);
-  }, [authenticatedFetch]);
+  }, [authenticatedFetch, workspaceUserId]);
 
   const loadQuickLinks = useCallback(async () => {
     const response = await authenticatedFetch("/api/quick-links", { cache: "no-store" });
@@ -579,6 +584,10 @@ export default function Home() {
         storageFaultRef.current = false;
         itemsRef.current = [];
         setItems([]);
+        dailyRead.current++;
+        dailyWrites.current = new Set();
+        setSavingDaily(new Set());
+        setDailyLoading(true);
         setDailyItems([]);
         setDailyCompletions([]);
         setDailyExclusions([]);
@@ -769,6 +778,9 @@ export default function Home() {
           if (active) setDailyLoading(false);
         });
     });
+    const refreshDaily = () => { void loadDaily().catch(() => undefined); };
+    window.addEventListener("focus", refreshDaily);
+    window.addEventListener("online", refreshDaily);
     const channel = supabase
       .channel(`daily:${session.user.id}`)
       .on(
@@ -779,7 +791,7 @@ export default function Home() {
           table: "daily_items",
           filter: `user_id=eq.${session.user.id}`,
         },
-        () => { void loadDaily(); },
+        refreshDaily,
       )
       .on(
         "postgres_changes",
@@ -789,7 +801,7 @@ export default function Home() {
           table: "daily_completions",
           filter: `user_id=eq.${session.user.id}`,
         },
-        () => { void loadDaily(); },
+        refreshDaily,
       )
       .on(
         "postgres_changes",
@@ -799,12 +811,14 @@ export default function Home() {
           table: "daily_exclusions",
           filter: `user_id=eq.${session.user.id}`,
         },
-        () => { void loadDaily(); },
+        refreshDaily,
       )
       .subscribe();
     return () => {
       active = false;
       window.cancelAnimationFrame(frame);
+      window.removeEventListener("focus", refreshDaily);
+      window.removeEventListener("online", refreshDaily);
       void supabase.removeChannel(channel);
     };
   }, [loadDaily, session]);
@@ -1115,8 +1129,9 @@ export default function Home() {
         archived: parent?.archived ?? false,
         archivedAt: parent?.archivedAt ?? null,
         position:
-          positionOverride ??
-          items.filter((item) => item.section === section && item.groupName === groupName).length,
+          positionOverride ?? (Math.max(-1, ...itemsRef.current
+            .filter(item => item.section === section && item.groupName === groupName && !item.archived)
+            .map(item => item.position)) + 1),
         indent,
         bold: false,
         createdAt: timestamp,
@@ -1144,7 +1159,7 @@ export default function Home() {
       void flushPending();
       return true;
     },
-    [cacheItems, flushPending, getWorkspaceSync, items, session?.user.id, updateItem, username, placeholderKey],
+    [cacheItems, flushPending, getWorkspaceSync, session?.user.id, updateItem, username, placeholderKey],
   );
 
   const createSubItem = useCallback(
@@ -1277,45 +1292,42 @@ export default function Home() {
   );
 
   const completeDailyItem = useCallback(
-    async (dailyId: string, completionDate: string) => {
-      const optimistic: DailyCompletion = {
-        dailyId,
-        completionDate,
-        completedAt: new Date().toISOString(),
+    async (dailyId: string, completionDate: string, done = true) => {
+      const writes = dailyWrites.current;
+      if (writes.has(dailyId)) return;
+      writes.add(dailyId);
+      setSavingDaily(new Set(writes));
+      dailyRead.current++;
+      const matches = (c: DailyCompletion) => c.dailyId === dailyId && c.completionDate === completionDate;
+      const previous = dailyCompletions.find(matches);
+      const replace = (entry?: DailyCompletion) => {
+        if (writes !== dailyWrites.current) return;
+        setDailyCompletions(current => [...current.filter(c => !matches(c)), ...(entry ? [entry] : [])]);
       };
-      setDailyCompletions((current) => [
-        ...current.filter(
-          (completion) =>
-            completion.dailyId !== dailyId || completion.completionDate !== completionDate,
-        ),
-        optimistic,
-      ]);
+      replace(done ? { dailyId, completionDate, completedAt: new Date().toISOString() } : undefined);
       try {
         const response = await authenticatedFetch("/api/daily", {
-          method: "POST",
+          method: done ? "POST" : "DELETE",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "complete", dailyId, completionDate }),
+          body: JSON.stringify({ action: done ? "complete" : "uncomplete", dailyId, completionDate }),
         });
-        const result = (await response.json()) as { completion?: DailyCompletion; error?: string };
-        if (!response.ok || !result.completion) throw new Error(result.error ?? "Daily could not be completed.");
-        setDailyCompletions((current) => [
-          ...current.filter(
-            (completion) =>
-              completion.dailyId !== dailyId || completion.completionDate !== completionDate,
-          ),
-          result.completion!,
-        ]);
+        const result = (await response.json()) as { completion?: DailyCompletion; ok?: boolean; error?: string };
+        if (!response.ok || !(done ? result.completion : result.ok)) {
+          throw new Error(result.error ?? "Could not update this routine.");
+        }
+        replace(done ? result.completion : undefined);
       } catch (error) {
-        setDailyCompletions((current) =>
-          current.filter(
-            (completion) =>
-              completion.dailyId !== dailyId || completion.completionDate !== completionDate,
-          ),
-        );
+        replace(previous);
         throw error;
+      } finally {
+        writes.delete(dailyId);
+        if (writes === dailyWrites.current) {
+          setSavingDaily(new Set(writes));
+          if (!writes.size) void loadDaily().catch(() => undefined);
+        }
       }
     },
-    [authenticatedFetch],
+    [authenticatedFetch, dailyCompletions, loadDaily],
   );
 
   const saveDailyExclusion = useCallback(
@@ -1759,13 +1771,14 @@ export default function Home() {
 
   const viewTitle = query ? "Search" : views.find(view => view.id === activeView)?.label;
   const showDashboard = activeView === "dashboard" && !query;
-  const dashboardActions = useMemo(() => {
+  const focusTasks = useMemo(() => {
     if (!showDashboard) return [];
-    return focusChoices([
+    return [
       ...sortVisibleItems(archiveViewItems.filter(t => t.section === "now" && !t.archived), sortMode),
       ...sortVisibleItems(archiveViewItems.filter(t => t.section === "projects" && !t.archived), sortMode),
-    ]);
+    ];
   }, [showDashboard, archiveViewItems, sortMode]);
+  const dashboardActions = useMemo(() => focusChoices(focusTasks), [focusTasks]);
 
   const changeView = (view: View) => {
     setActiveView(view);
@@ -1973,10 +1986,10 @@ export default function Home() {
   }
 
   const dashboard: DashboardProps | undefined = showDashboard ? {
-    userId: session.user.id, today, actions: dashboardActions,
+    userId: session.user.id, today, actions: dashboardActions, focusTasks,
     queue: dashboardActions.filter(t => t.section === "now"),
     labels: new Map(items.map(t => [t.id, t.content])),
-    dailyLoading, excluded: dailyExclusions.some(entry => entry.date === today),
+    dailyLoading, savingDaily, excluded: dailyExclusions.some(entry => entry.date === today),
     routines: dailyItems.filter(t => isDailyDueOn(t, today, dailyCompletions)).map(t => ({
       id: t.id, content: t.content, target: t.weeklyTarget,
       count: weeklyCompletionCount(t, dailyCompletions, today),
@@ -2285,6 +2298,7 @@ export default function Home() {
               exclusions={dailyExclusions}
               loading={dailyLoading}
               saveItem={saveDailyItem}
+              savingDaily={savingDaily}
               completeItem={completeDailyItem}
               deleteItem={deleteDailyItem}
               saveExclusion={saveDailyExclusion}
@@ -2360,7 +2374,7 @@ export default function Home() {
                       Show collections
                     </button>
                   )}
-                  <span>{activeItems.length + dailySearchResults.length} lines</span>
+                  <span>{activeItems.length + dailySearchResults.length} {activeItems.length + dailySearchResults.length === 1 ? "line" : "lines"}</span>
                 </span>
               </div>
               {activeItems.filter(item => !hiddenBranchItems.has(item.id)).map((item) => (
@@ -3080,6 +3094,7 @@ function DailyView({
   loading,
   saveItem,
   completeItem,
+  savingDaily,
   deleteItem,
   saveExclusion,
   restoreDate,
@@ -3089,7 +3104,8 @@ function DailyView({
   exclusions: DailyExclusion[];
   loading: boolean;
   saveItem: (id: string | null, draft: DailyDraft) => Promise<DailyItem>;
-  completeItem: (id: string, completionDate: string) => Promise<void>;
+  savingDaily: Set<string>;
+  completeItem: (id: string, completionDate: string, done?: boolean) => Promise<void>;
   deleteItem: (item: DailyItem) => Promise<void>;
   saveExclusion: (date: string, reason: string) => Promise<DailyExclusion>;
   restoreDate: (date: string) => Promise<void>;
@@ -3097,7 +3113,6 @@ function DailyView({
   const [mode, setMode] = useState<DailyMode>("today");
   const [editorItem, setEditorItem] = useState<DailyItem | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
-  const [departingId, setDepartingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [selectedDailyId, setSelectedDailyId] = useState<string | null>(null);
   const [exclusionEditorOpen, setExclusionEditorOpen] = useState(false);
@@ -3207,13 +3222,10 @@ function DailyView({
   }
 
   const complete = (item: DailyItem) => {
-    setDepartingId(item.id);
-    window.setTimeout(() => {
-      void completeItem(item.id, today).catch((completionError) => {
-        setError(completionError instanceof Error ? completionError.message : "Daily could not be completed.");
-      });
-      setDepartingId(null);
-    }, 190);
+    setError("");
+    void completeItem(item.id, today, !completedToday.has(item.id)).catch(() => {
+      setError("Could not update this routine. Try again.");
+    });
   };
 
   const submitExclusion = async (event: FormEvent) => {
@@ -3244,9 +3256,9 @@ function DailyView({
   };
 
   const logSelectedDayItem = (item: DailyItem) => {
-    if (selectedExclusion || selectedTrackerDate > today || selectedCompletedIds.has(item.id)) return;
+    if (selectedExclusion || selectedTrackerDate > today) return;
     setError("");
-    void completeItem(item.id, selectedTrackerDate).catch((logError) => {
+    void completeItem(item.id, selectedTrackerDate, !selectedCompletedIds.has(item.id)).catch((logError) => {
       setError(logError instanceof Error ? logError.message : "Daily could not be logged.");
     });
   };
@@ -3271,11 +3283,11 @@ function DailyView({
             className={mode === "tracker" ? "active" : ""}
             onClick={() => setMode("tracker")}
           >
-            Daily Tracker
+            Tracker
           </button>
         </div>
         <div className="daily-date">
-          <span>Daily cycle</span>
+          <Glyph name="sun" size={24}/>
           <strong>{fullDateLabel(today)}</strong>
         </div>
         <button
@@ -3295,34 +3307,32 @@ function DailyView({
       {mode === "today" ? (
         <div className="daily-today-layout">
           <div className="daily-main">
-            <div className="daily-signal">
-              <span><strong>{remaining.length}</strong> remaining</span>
-              <span><strong>{finishedCount}</strong> finished</span>
-              <span><strong>{scheduledToday.length ? Math.round((finishedCount / scheduledToday.length) * 100) : 0}%</strong> today</span>
-              <i>{streak} day streak</i>
-            </div>
-            <div className="daily-list-head">
-              <span>Today&apos;s rhythm</span>
-              <em>{scheduledToday.length} scheduled</em>
+            <div className="routine-summary">
+              <div><h2>{exclusionKeys.has(today) ? "Day off" : remaining.length ? "Today’s routines" : finishedCount ? "All done for today" : "Today’s routines"}</h2>
+                <span>{finishedCount} of {scheduledToday.length} complete</span>
+              </div>
+              <progress value={finishedCount} max={scheduledToday.length || 1} aria-label="Today’s progress"/>
+              <div><span>{remaining.length} remaining</span><span>{streak} day streak</span></div>
             </div>
             {loading ? (
               <div className="loading-lines"><span /><span /><span /></div>
-            ) : remaining.length ? (
+            ) : scheduledToday.length ? (
               <div className="daily-list">
-                {remaining.map((item, index) => (
+                {scheduledToday.map(item => (
                   <article
-                    className={`daily-row ${departingId === item.id ? "departing" : ""}`}
+                    className={`daily-row ${completedToday.has(item.id) ? "is-done" : ""}`}
                     key={item.id}
                   >
                     <button
                       type="button"
                       className="daily-check"
-                      aria-label={`Complete ${item.content}`}
+                      disabled={savingDaily.has(item.id)}
+                      aria-pressed={completedToday.has(item.id)}
+                      aria-label={`${completedToday.has(item.id) ? "Uncheck" : "Complete"} ${item.content}`}
                       onClick={() => complete(item)}
                     >
                       <span />
                     </button>
-                    <span className="daily-row-index">{String(index + 1).padStart(2, "0")}</span>
                     <div className="daily-row-copy">
                       <strong>{item.content}</strong>
                       <small>{dailyScheduleLabel(item)}</small>
@@ -3333,9 +3343,10 @@ function DailyView({
                           {weeklyCompletionCount(item, completions, today)}/{item.weeklyTarget}
                         </span>
                       )}
-                      {item.note && <span title={item.note}>N</span>}
+                      {item.note && <button type="button" title={item.note} aria-label={`View note for ${item.content}`}
+                        onClick={() => { setEditorItem(item); setEditorOpen(true); }}><Glyph name="note" size={16}/></button>}
                       {item.links.length > 0 && (
-                        <a href={item.links[0]} target="_blank" rel="noreferrer" title="Open first link">⌁</a>
+                        <a href={item.links[0]} target="_blank" rel="noreferrer" title="Open first link"><Glyph name="link" size={16}/></a>
                       )}
                     </div>
                     <button
@@ -3354,15 +3365,15 @@ function DailyView({
             ) : (
               <div className="daily-clear">
                 <span aria-hidden="true">✓</span>
-                <strong>{scheduledToday.length ? "Daily rhythm complete." : "Nothing scheduled today."}</strong>
-                <p>{scheduledToday.length ? "Everything returns on its next scheduled day." : "Add a daily or adjust its active weekdays."}</p>
+                <strong>{exclusionKeys.has(today) ? "Excluded from tracking" : "Nothing scheduled today."}</strong>
+                <p>{exclusionKeys.has(today) ? "You can restore this date in Tracker." : "Add a daily or adjust its active weekdays."}</p>
               </div>
             )}
           </div>
 
           <aside className="daily-manage">
             <div className="daily-manage-head">
-              <span>Routine file</span>
+              <span>All routines</span>
               <em>{items.length}</em>
             </div>
             {items.map((item) => (
@@ -3404,7 +3415,7 @@ function DailyView({
           <section className="daily-heatmap-panel">
             <div className="daily-tracker-head">
               <div>
-                <span>Consistency field</span>
+                <span>Routine history</span>
                 <strong>{shortDateLabel(trackerDays[0].key)} – {shortDateLabel(trackerDays[trackerDays.length - 1].key)}</strong>
                 <small>{focusedDaily ? `Focused: ${focusedDaily.content} · click its row below to clear` : "15 weeks back · next week visible"}</small>
               </div>
@@ -3463,7 +3474,7 @@ function DailyView({
             <div className="daily-day-inspector" aria-live="polite">
               <div className="daily-day-inspector-head">
                 <div>
-                  <span>Day file</span>
+                  <span>Selected day</span>
                   <strong>{fullDateLabel(selectedTrackerDate)}</strong>
                 </div>
                 <div className="daily-day-inspector-actions">
@@ -3500,7 +3511,7 @@ function DailyView({
                     const completed = selectedCompletedIds.has(item.id);
                     const future = selectedTrackerDate > today;
                     const scheduled = isDailyDueOn(item, selectedTrackerDate, completions);
-                    const status = completed ? "completed" : future ? "upcoming" : scheduled ? "missed" : "unscheduled";
+                    const status = completed ? "completed" : future ? "upcoming" : scheduled ? selectedTrackerDate === today ? "open" : "missed" : "unscheduled";
                     return (
                       <div
                         className={status}
@@ -3522,8 +3533,10 @@ function DailyView({
                         <button
                           type="button"
                           className="daily-day-check"
-                          aria-label={completed ? `${item.content} completed` : future ? `${item.content} is scheduled for the future` : `Log ${item.content} for ${fullDateLabel(selectedTrackerDate)}`}
-                          disabled={completed || future}
+                          aria-pressed={completed}
+                          aria-label={completed ? `Uncheck ${item.content} for ${fullDateLabel(selectedTrackerDate)}` : future ? `${item.content} is scheduled for the future` : `Log ${item.content} for ${fullDateLabel(selectedTrackerDate)}`}
+                          disabled={future || savingDaily.has(item.id)}
+                          onKeyDown={event => event.stopPropagation()}
                           onClick={(event) => {
                             event.stopPropagation();
                             logSelectedDayItem(item);
@@ -3535,7 +3548,7 @@ function DailyView({
                           <strong>{item.content}</strong>
                           <small>{dailyScheduleLabel(item)}</small>
                         </span>
-                        <em>{completed ? "Completed" : future ? "Available" : scheduled ? "Missed" : "Not scheduled"}</em>
+                        <em>{completed ? "Completed" : future ? "Upcoming" : scheduled ? selectedTrackerDate === today ? "Open" : "Missed" : "Not scheduled"}</em>
                       </div>
                     );
                   })}
@@ -3551,8 +3564,8 @@ function DailyView({
           </section>
           <section className="daily-performance">
             <div className="daily-list-head">
-              <span>By daily</span>
-              <em>{focusedDaily ? `Heatmap focused on ${focusedDaily.content}` : "click a daily to focus its heatmap"}</em>
+              <span>By routine</span>
+              <em>{focusedDaily ? `Heatmap focused on ${focusedDaily.content}` : "Select a routine to see its history"}</em>
               {focusedDaily && <button type="button" className="daily-focus-clear" onClick={() => setSelectedDailyId(null)}>All dailies ×</button>}
             </div>
             {items.map((item) => {
@@ -4960,6 +4973,11 @@ function ItemLine({
               onKeyDown={onKeyDown}
             />
           </span>
+          {item.note?.trim() && !noteOpen && (
+            <button className="note-indicator" title={item.note.slice(0, 140)} aria-label={`Open note for ${item.content}`} onClick={() => setNoteOpen(true)}>
+              <Glyph name="note" size={16}/>
+            </button>
+          )}
           {branch.childCount > 0 && (
             <span className="subpoint-progress" aria-label={`${branch.completedChildren} of ${branch.childCount} subpoints complete`}>
               {branch.completedChildren}/{branch.childCount}
@@ -4992,6 +5010,11 @@ function ItemLine({
           </div>
         )}
         <div className="item-meta">
+          {item.archived && <span className="archive-origin">
+            <Glyph name={item.section} size={14}/>
+            {item.section === "projects" ? "Projects" : item.section === "library" ? "Library" : "Now"}
+            {item.groupName && <> / {item.groupName}</>}
+          </span>}
           <button
             className={`priority priority-${item.priority}`}
             title={`Priority: ${item.priority}. Click for ${nextPriority}.`}
@@ -5018,12 +5041,7 @@ function ItemLine({
               Archived {new Date(item.archivedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
             </span>
           )}
-          {item.section !== "now" && <span className="group-tag">{item.groupName}</span>}
-          {item.note?.trim() && !noteOpen && (
-            <button className="note-indicator" title="This item has a note" aria-label={`Open note for ${item.content}`} onClick={() => setNoteOpen(true)}>
-              ✎
-            </button>
-          )}
+          {!item.archived && item.section !== "now" && <span className="group-tag">{item.groupName}</span>}
           {((item.sharedWith ?? []).length > 0 || !canDelete) && item.ownerId && (
             <button
               type="button"
@@ -5044,7 +5062,7 @@ function ItemLine({
         </div>
         {noteOpen && (
           <div className="item-note">
-            <span aria-hidden="true">Note</span>
+            <Glyph name="note" size={16}/>
             <textarea
               aria-label={`Note for ${item.content}`}
               placeholder="Add context, a reminder, or a thought…"

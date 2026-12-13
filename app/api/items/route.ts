@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
 import { supabasePublishableKey, supabaseUrl } from "@/lib/supabase-config";
-import { conflictingFields } from "@/lib/workspace-conflicts";
+import { conflictingFields, sameField } from "@/lib/workspace-conflicts";
 
 export const dynamic = "force-dynamic";
 
@@ -372,7 +372,7 @@ export async function PATCH(request: Request) {
     const publicRow = toPublicItem(row);
     const proposed = toPublicItem({ ...row, ...update } as WorkspaceRow);
     const edited = Object.fromEntries(Object.entries(proposed).filter(([key, value]) =>
-      key !== "updatedAt" && JSON.stringify(value) !== JSON.stringify(publicRow[key as keyof typeof publicRow])));
+      key !== "updatedAt" && !sameField(key, value, publicRow[key as keyof typeof publicRow])));
     const conflicts = conflictingFields(publicRow, base, edited);
     if (conflicts.length) return Response.json({ conflict: true, fields: conflicts, item: publicRow }, { status: 409 });
     if (!Object.keys(edited).length) return Response.json({ item: publicRow });
@@ -404,7 +404,7 @@ export async function DELETE(request: Request) {
   const base = payload.base as Record<string, unknown> | null;
   const editable = Object.fromEntries(Object.entries(toPublicItem(row)).filter(([key]) =>
     !["updatedAt", "createdAt", "ownerUsername", "sharedWith"].includes(key)));
-  if (!base || Object.entries(editable).some(([key, value]) => JSON.stringify(base[key]) !== JSON.stringify(value))) {
+  if (!base || Object.entries(editable).some(([key, value]) => !sameField(key, base[key], value))) {
     return Response.json({ conflict: true, item: toPublicItem(row) }, { status: 409 });
   }
   const { data, error } = await auth.supabase

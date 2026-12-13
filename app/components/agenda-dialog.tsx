@@ -3,8 +3,8 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-export function AgendaDialog({ title, onClose, children, className = "" }: {
-  title: string; onClose: () => void; children: ReactNode; className?: string;
+export function AgendaDialog({ title, onClose, children, className = "", header }: {
+  title: string; onClose: () => void; children: ReactNode; className?: string; header?: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -23,7 +23,7 @@ export function AgendaDialog({ title, onClose, children, className = "" }: {
     onCancel={(event) => { event.preventDefault(); onClose(); }}
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="agenda-dialog-surface">
-      <header><span>{title}</span><button type="button" aria-label={`Close ${title}`} onClick={onClose}>×</button></header>
+      <header>{header ?? <span>{title}</span>}<button type="button" aria-label={`Close ${title}`} onClick={onClose}>×</button></header>
       {children}
     </div>
   </dialog>, document.body);

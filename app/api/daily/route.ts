@@ -110,6 +110,21 @@ async function requireUser(
   return { supabase, user };
 }
 
+// The oldest thousand checks can otherwise crowd today's completions out of the response.
+async function readCompletions(client: SupabaseClient, cutoff: string) {
+  const rows: CompletionRow[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await client.from("daily_completions")
+      .select("daily_id, completion_date, completed_at")
+      .gte("completion_date", cutoff)
+      .order("completion_date", { ascending: false }).order("daily_id")
+      .range(offset, offset + 999);
+    if (error) return { data: rows, error };
+    rows.push(...(data ?? []));
+    if (!data || data.length < 1000) return { data: rows, error: null };
+  }
+}
+
 export async function GET(request: Request) {
   const auth = await requireUser(request);
   if (auth.response) return auth.response;
@@ -124,11 +139,7 @@ export async function GET(request: Request) {
       .eq("archived", false)
       .order("position")
       .order("created_at"),
-    auth.supabase
-      .from("daily_completions")
-      .select("daily_id, completion_date, completed_at")
-      .gte("completion_date", cutoffKey)
-      .order("completion_date"),
+    readCompletions(auth.supabase, cutoffKey),
     auth.supabase
       .from("daily_exclusions")
       .select("exclusion_date, reason, created_at, updated_at")
@@ -149,7 +160,7 @@ export async function GET(request: Request) {
 
   return Response.json({
     items: (itemsResult.data as DailyRow[]).map(toDailyItem),
-    completions: (completionsResult.data as CompletionRow[]).map(toCompletion),
+    completions: completionsResult.data.map(toCompletion),
     exclusions: (exclusionsResult.data as ExclusionRow[]).map(toExclusion),
   });
 }
@@ -292,6 +303,17 @@ export async function DELETE(request: Request) {
   const auth = await requireUser(request);
   if (auth.response) return auth.response;
   const payload = (await request.json()) as Record<string, unknown>;
+  if (payload.action === "uncomplete") {
+    const dailyId = typeof payload.dailyId === "string" ? payload.dailyId : "";
+    const completionDate = cleanDate(payload.completionDate);
+    if (!dailyId || !completionDate) {
+      return Response.json({ error: "Missing routine or date." }, { status: 400 });
+    }
+    const { error } = await auth.supabase.from("daily_completions").delete()
+      .eq("user_id", auth.user.id).eq("daily_id", dailyId).eq("completion_date", completionDate);
+    if (error) return Response.json({ error: error.message }, { status: 500 });
+    return Response.json({ ok: true });
+  }
   if (payload.action === "unexclude") {
     const exclusionDate = cleanDate(payload.date);
     if (!exclusionDate) return Response.json({ error: "Missing exclusion date." }, { status: 400 });
@@ -303,6 +325,7 @@ export async function DELETE(request: Request) {
     if (error) return Response.json({ error: error.message }, { status: 500 });
     return Response.json({ ok: true });
   }
+  if (payload.action !== undefined) return Response.json({ error: "Unknown action." }, { status: 400 });
   const id = typeof payload.id === "string" ? payload.id : "";
   if (!id) return Response.json({ error: "Missing daily item." }, { status: 400 });
   const { error } = await auth.supabase.from("daily_items").delete().eq("id", id);
