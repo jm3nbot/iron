@@ -650,7 +650,7 @@ export default function Home() {
       setAuthReady(true);
       if (authUserRef.current !== (nextSession?.user.id ?? null) || !nextSession) {
         currentCache.current?.close();
-        if (!nextSession) clearTabSnapshots();
+        if (!nextSession && !currentCache.current) void clearTabSnapshots();
         currentCache.current = nextSession ? new TabCache(nextSession.user.id, nextSession.access_token) : null;
         setCache(currentCache.current);
         setLoading(true);
@@ -3973,7 +3973,7 @@ function AgendaView({
     const range = `from=${dateKey(first)}&to=${dateKey(last)}`;
     type Snapshot = { events: GoogleCalendarEvent[]; connection: GoogleConnectionState };
     try {
-      await cache.read<Snapshot>("google", todayKey, range, force, async previous => {
+      await cache.read<Snapshot>("google", todayKey, dateKey(loadMonth).slice(0, 7), force, async previous => {
         const response = await authenticatedFetch(`/api/calendar/google?${range}`, { cache: "no-store" });
         const result = await response.json();
         if (response.status === 401 || response.status === 403) {

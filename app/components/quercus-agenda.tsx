@@ -56,7 +56,7 @@ export function useQuercusAgenda(month: Date, authenticatedFetch: Fetch, cache: 
     const localDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
     const range = `from=${localDate(first)}&to=${localDate(last)}`;
     try {
-      await cache.read<State>("quercus", today, range, force, async previous => {
+      await cache.read<State>("quercus", today, localDate(new Date(year, monthNumber, 1)).slice(0, 7), force, async previous => {
         const response = await authenticatedFetch(`/api/calendar/quercus?${range}`, { cache: "no-store" });
         const result = await response.json();
         if (response.status === 401 || response.status === 403) {
