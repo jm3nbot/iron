@@ -210,6 +210,12 @@ export async function POST(request: Request) {
 }
 
 export async function GET(request: Request) {
+  const response = await googleSnapshot(request);
+  response.headers.set("Cache-Control", "private, no-store");
+  return response;
+}
+
+async function googleSnapshot(request: Request) {
   const auth = await requireUser(request);
   if (auth.response) return auth.response;
   const config = googleConfig();
@@ -219,6 +225,7 @@ export async function GET(request: Request) {
   const { data: connection, error } = await auth.supabase
     .from("google_calendar_connections")
     .select("access_token_encrypted, refresh_token_encrypted, token_expires_at, calendar_email")
+    .eq("user_id", auth.user.id)
     .maybeSingle();
   if (error) return Response.json({ error: error.message }, { status: 500 });
   if (!connection) return Response.json({ configured: true, connected: false, events: [] });

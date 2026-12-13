@@ -162,7 +162,7 @@ export async function GET(request: Request) {
     items: (itemsResult.data as DailyRow[]).map(toDailyItem),
     completions: completionsResult.data.map(toCompletion),
     exclusions: (exclusionsResult.data as ExclusionRow[]).map(toExclusion),
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(request: Request) {

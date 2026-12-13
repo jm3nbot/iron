@@ -229,6 +229,7 @@ dialog.focus-room { width: 100vw; height: 100dvh; max-width: none; max-height: n
 @keyframes ii-check { from { transform: scale(.86); } 60% { transform: scale(1.08); } }
 @media(prefers-reduced-motion:no-preference) {
   .dashboard,.day-schedule,.week-grid,.agenda-dialog[open],.focus-body,.line-list,.group-list,.daily-shell,.account-menu { animation: ii-enter .21s ease-out; }
+  .day-schedule > button,.week-grid .week-block { animation: ii-enter .16s ease-out; }
   .completed .check,.db-check[aria-pressed=true] { animation: ii-check .21s ease-out; }
 }
 @media(max-width:1200px) {

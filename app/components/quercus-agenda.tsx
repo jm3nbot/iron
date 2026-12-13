@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { quercusDate, quercusLink, quercusComplete, quercusStatus, type QuercusEntry } from "@/lib/quercus-agenda";
 
+import type { TabCache } from "@/lib/tab-cache";
+
 type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 type State = {
   configured: boolean; connected: boolean; entries: QuercusEntry[]; canvasUserId: string;
@@ -10,7 +12,29 @@ type State = {
 };
 const empty: State = { configured: true, connected: false, entries: [], canvasUserId: "", canvasName: "", connectionId: "", lastSynced: "", error: "", needsReconnect: false };
 
-export function useQuercusAgenda(month: Date, authenticatedFetch: Fetch, active = true) {
+// Start while the user is still on Now. Navigation and focus reuse recent reads.
+export function useAgendaRefresh(refresh: (force: boolean) => Promise<void>, active: boolean) {
+  useEffect(() => {
+    const sync = () => {
+      if (document.visibilityState !== "hidden") void refresh(false);
+    };
+    const online = () => { void refresh(true); };
+    const frame = requestAnimationFrame(sync);
+    const interval = window.setInterval(sync, 5 * 60_000);
+    window.addEventListener("focus", sync);
+    window.addEventListener("online", online);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearInterval(interval);
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("online", online);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [refresh, active]);
+}
+
+export function useQuercusAgenda(month: Date, authenticatedFetch: Fetch, cache: TabCache, today: string, active = true) {
   const [state, setState] = useState<State>(empty);
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
@@ -21,28 +45,48 @@ export function useQuercusAgenda(month: Date, authenticatedFetch: Fetch, active 
   const mounted = useRef(true);
   const year = month.getFullYear();
   const monthNumber = month.getMonth();
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = true) => {
     if (mutating.current) { refreshPending.current = true; return; }
     const id = ++generation.current;
-    setLoading(true);
+    if (force) setLoading(true);
     // Cover the complete six-week calendar grid, including adjacent months.
     const first = new Date(year, monthNumber, 1);
     first.setDate(first.getDate() - (first.getDay() + 6) % 7);
     const last = new Date(first); last.setDate(last.getDate() + 41);
     const localDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    const range = `from=${localDate(first)}&to=${localDate(last)}`;
     try {
-      const response = await authenticatedFetch(`/api/calendar/quercus?from=${localDate(first)}&to=${localDate(last)}`, { cache: "no-store" });
-      const result = await response.json();
-      if (id !== generation.current) return;
-      if (!response.ok) {
-        setState((current) => ({ ...current, error: result.error || "Quercus could not refresh. Loaded entries may be out of date.", needsReconnect: Boolean(result.needsReconnect) }));
-        return;
-      }
-      setState((current) => ({ ...empty, ...result, entries: result.connected ? mergeQuercusEntries(current, result) : [] }));
+      await cache.read<State>("quercus", today, range, force, async previous => {
+        const response = await authenticatedFetch(`/api/calendar/quercus?${range}`, { cache: "no-store" });
+        const result = await response.json();
+        if (response.status === 401 || response.status === 403) {
+          if (id === generation.current) {
+            cache.invalidate("quercus");
+            setState({ ...empty, error: "Sign in to refresh Quercus." });
+          }
+          return empty;
+        }
+        if (!response.ok && !result.needsReconnect) throw new Error("Quercus could not refresh");
+        if (result.needsReconnect) return { ...empty, connected: true, needsReconnect: true, error: result.error };
+        if (typeof result.connected !== "boolean" || !Array.isArray(result.entries)) throw new Error("Invalid Quercus response");
+        const prior = previous?.connectionId === result.connectionId ? previous : undefined;
+        return {
+          configured: result.configured !== false, connected: result.connected,
+          entries: result.connected ? mergeQuercusEntries(prior ?? empty, result) : [],
+          canvasUserId: result.canvasUserId ?? "", canvasName: result.canvasName ?? "",
+          connectionId: result.connectionId ?? "", lastSynced: result.lastSynced ?? "",
+          needsReconnect: false, error: result.error ?? "",
+        };
+      }, data => {
+        if (id !== generation.current) return;
+        setState(data);
+        setReady(true);
+      }, data => data.connected && !data.needsReconnect
+        ? "connected:" + data.canvasUserId + ":" + data.connectionId : "unavailable");
     } catch {
-      if (id === generation.current) setState((current) => ({ ...current, error: "Quercus could not refresh. Loaded entries may be out of date." }));
+      if (id === generation.current) setState(current => ({ ...current, error: "Quercus could not refresh. Loaded entries may be out of date." }));
     } finally { if (id === generation.current) { setLoading(false); setReady(true); } }
-  }, [authenticatedFetch, year, monthNumber]);
+  }, [authenticatedFetch, cache, today, year, monthNumber]);
 
   const latestRefresh = useRef(refresh);
   useEffect(() => { latestRefresh.current = refresh; }, [refresh]);
@@ -50,17 +94,12 @@ export function useQuercusAgenda(month: Date, authenticatedFetch: Fetch, active 
     mounted.current = true;
     return () => { mounted.current = false; generation.current += 1; };
   }, []);
-  useEffect(() => {
-    if (!active) return;
-    const frame = requestAnimationFrame(() => { void refresh(); });
-    const focus = () => { void refresh(); };
-    window.addEventListener("focus", focus);
-    return () => { cancelAnimationFrame(frame); window.removeEventListener("focus", focus); generation.current += 1; };
-  }, [refresh, active]);
+  useAgendaRefresh(refresh, active);
 
   const mutate = async (method: string, body?: object, endpoint = "/api/calendar/quercus") => {
     if (mutating.current) return false;
     mutating.current = true;
+    cache.invalidate("quercus");
     generation.current += 1;
     setLoading(true);
     try {
@@ -70,6 +109,7 @@ export function useQuercusAgenda(month: Date, authenticatedFetch: Fetch, active 
       const result = await response.json();
       if (!mounted.current) return false;
       if (!response.ok) throw new Error(result.error || "Quercus could not save your change.");
+      if (endpoint.endsWith("/completion")) refreshPending.current = true;
       setState((current) => endpoint.endsWith("/completion")
         ? { ...current, error: "", entries: current.entries.map((entry) => entry.assignmentId === (body as { assignmentId: string }).assignmentId ? { ...entry, localCompleted: result.completed } : entry) }
         : { ...empty });

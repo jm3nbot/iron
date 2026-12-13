@@ -15,7 +15,8 @@ import {
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { mergeGoogleAgenda, type GoogleAgendaEntry } from "@/lib/google-agenda";
-import { useQuercusAgenda, QuercusEntries, QuercusDetails } from "@/app/components/quercus-agenda";
+import { TabCache, clearTabSnapshots } from "@/lib/tab-cache";
+import { useAgendaRefresh, useQuercusAgenda, QuercusEntries, QuercusDetails } from "@/app/components/quercus-agenda";
 import { AgendaConnections, type GoogleConnectionState } from "@/app/components/agenda-connections";
 import { Dashboard, type DashboardProps } from "./components/dashboard";
 import { AgendaWeek } from "./components/agenda-week";
@@ -569,6 +570,9 @@ export default function Home() {
     return sync;
   }, [workspaceUserId, userCacheKey, userQueueKey]);
 
+  const [cache, setCache] = useState<TabCache | null>(null);
+  const currentCache = useRef<TabCache | null>(null);
+  const dailyRead = useRef(0);
   const authenticatedFetch = useCallback(
     async (input: RequestInfo | URL, init: RequestInit = {}) => {
       const {
@@ -576,6 +580,10 @@ export default function Home() {
       } = await supabase.auth.getSession();
       if (!currentSession) throw new Error("Sign in to continue.");
       if (currentSession.user.id !== session?.user.id) throw new Error("Account changed. Please retry.");
+      if (input === "/api/daily" && init.method && init.method !== "GET") {
+        dailyRead.current++;
+        currentCache.current?.invalidate("daily");
+      }
       const headers = new Headers(init.headers);
       headers.set("Authorization", `Bearer ${currentSession.access_token}`);
       const options = { ...init, headers, signal: init.signal ?? AbortSignal.timeout(20_000) };
@@ -589,23 +597,35 @@ export default function Home() {
     [session?.user.id],
   );
 
-  const dailyRead = useRef(0);
   const dailyWrites = useRef(new Set<string>());
   const [savingDaily, setSavingDaily] = useState<Set<string>>(new Set());
-  const loadDaily = useCallback(async () => {
+  const loadDaily = useCallback(async (force = true) => {
+    if (!cache || dailyWrites.current.size) return;
     const read = ++dailyRead.current;
-    const response = await authenticatedFetch("/api/daily", { cache: "no-store" });
-    if (!response.ok) throw new Error("Daily load failed");
-    const data = (await response.json()) as {
-      items: DailyItem[];
-      completions: DailyCompletion[];
-      exclusions: DailyExclusion[];
-    };
-    if (read !== dailyRead.current || dailyWrites.current.size || authUserRef.current !== workspaceUserId) return;
-    setDailyItems(data.items);
-    setDailyCompletions(data.completions);
-    setDailyExclusions(data.exclusions ?? []);
-  }, [authenticatedFetch, workspaceUserId]);
+    type DailyData = { items: DailyItem[]; completions: DailyCompletion[]; exclusions: DailyExclusion[] };
+    await cache.read<DailyData>("daily", today, "routines", force, async () => {
+      const response = await authenticatedFetch("/api/daily", { cache: "no-store" });
+      if (response.status === 401 || response.status === 403) {
+        if (read === dailyRead.current && currentCache.current === cache) {
+          cache.invalidate("daily");
+          setDailyItems([]);
+          setDailyCompletions([]);
+          setDailyExclusions([]);
+        }
+        return { items: [], completions: [], exclusions: [] };
+      }
+      if (!response.ok) throw new Error("Daily load failed");
+      const data = await response.json();
+      if (!Array.isArray(data.items) || !Array.isArray(data.completions)) throw new Error("Invalid daily response");
+      return { items: data.items, completions: data.completions, exclusions: data.exclusions ?? [] };
+    }, data => {
+      if (read !== dailyRead.current || dailyWrites.current.size || authUserRef.current !== workspaceUserId) return;
+      setDailyItems(data.items);
+      setDailyCompletions(data.completions);
+      setDailyExclusions(data.exclusions);
+      setDailyLoading(false);
+    });
+  }, [authenticatedFetch, cache, today, workspaceUserId]);
 
   const loadQuickLinks = useCallback(async () => {
     const response = await authenticatedFetch("/api/quick-links", { cache: "no-store" });
@@ -624,11 +644,16 @@ export default function Home() {
   useEffect(() => {
     let active = true;
     let observedAuthEvent = false;
-    const applySession = (nextSession: Session | null) => {
+    const applySession = (nextSession: Session | null, rotated = false) => {
       if (!active) return;
       setSession(nextSession);
       setAuthReady(true);
       if (authUserRef.current !== (nextSession?.user.id ?? null) || !nextSession) {
+        currentCache.current?.close();
+        if (!nextSession) clearTabSnapshots();
+        currentCache.current = nextSession ? new TabCache(nextSession.user.id, nextSession.access_token) : null;
+        setCache(currentCache.current);
+        setLoading(true);
         authUserRef.current = nextSession?.user.id ?? null;
         workspaceSyncRef.current = null;
         workspaceReadRef.current += 1;
@@ -650,6 +675,8 @@ export default function Home() {
         setReviewSync(false);
         setSyncNotice("");
         setAccountOpen(false);
+      } else if (rotated) {
+        currentCache.current?.rotate(nextSession.user.id, nextSession.access_token);
       }
     };
     void supabase.auth.getSession().then(({ data }) => {
@@ -659,7 +686,7 @@ export default function Home() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       observedAuthEvent = true;
-      applySession(nextSession);
+      applySession(nextSession, _event === "TOKEN_REFRESHED");
     });
     return () => {
       active = false;
@@ -754,7 +781,12 @@ export default function Home() {
       try {
         const sync = getWorkspaceSync();
         const cached = localStorage.getItem(cacheKey);
-        if (sync && !cancelled) setItems(sync.merge(cached ? JSON.parse(cached) as Item[] : []));
+        if (sync && !cancelled && cached) {
+          const initial = sync.merge(JSON.parse(cached) as Item[]);
+          itemsRef.current = initial;
+          setItems(initial);
+          setLoading(false);
+        }
         await flushPending();
       } catch {
         if (!cancelled) setSyncNotice("Offline or unable to refresh. Your local changes are kept. Retry");
@@ -823,15 +855,19 @@ export default function Home() {
     if (!session) return;
     let active = true;
     const frame = window.requestAnimationFrame(() => {
-      void loadDaily()
+      void loadDaily(false)
         .catch(() => undefined)
         .finally(() => {
           if (active) setDailyLoading(false);
         });
     });
-    const refreshDaily = () => { void loadDaily().catch(() => undefined); };
+    const refreshDaily = () => { void loadDaily(false).catch(() => undefined); };
+    const changed = () => {
+      cache?.invalidate("daily");
+      void loadDaily().catch(() => undefined);
+    };
     window.addEventListener("focus", refreshDaily);
-    window.addEventListener("online", refreshDaily);
+    window.addEventListener("online", changed);
     const channel = supabase
       .channel(`daily:${session.user.id}`)
       .on(
@@ -842,7 +878,7 @@ export default function Home() {
           table: "daily_items",
           filter: `user_id=eq.${session.user.id}`,
         },
-        refreshDaily,
+        changed,
       )
       .on(
         "postgres_changes",
@@ -852,7 +888,7 @@ export default function Home() {
           table: "daily_completions",
           filter: `user_id=eq.${session.user.id}`,
         },
-        refreshDaily,
+        changed,
       )
       .on(
         "postgres_changes",
@@ -862,17 +898,17 @@ export default function Home() {
           table: "daily_exclusions",
           filter: `user_id=eq.${session.user.id}`,
         },
-        refreshDaily,
+        changed,
       )
       .subscribe();
     return () => {
       active = false;
       window.cancelAnimationFrame(frame);
       window.removeEventListener("focus", refreshDaily);
-      window.removeEventListener("online", refreshDaily);
+      window.removeEventListener("online", changed);
       void supabase.removeChannel(channel);
     };
-  }, [loadDaily, session]);
+  }, [cache, loadDaily, session]);
 
   useEffect(() => {
     if (!session) return;
@@ -2324,9 +2360,10 @@ export default function Home() {
             </form>
           )}
 
-          {!loading && <div hidden={(activeView !== "agenda" && !showDashboard) || Boolean(query)}>
+          {cache && <div hidden={loading || (activeView !== "agenda" && !showDashboard) || Boolean(query)}>
             <AgendaView
               key={session.user.id}
+              cache={cache}
               active={(activeView === "agenda" || showDashboard) && !query}
               dashboard={dashboard}
               items={archiveViewItems}
@@ -3785,6 +3822,7 @@ function AgendaView({
   items,
   updateItem,
   openOriginal,
+  cache,
   active: agendaActive,
   dashboard,
   zoomPreferenceKey,
@@ -3793,6 +3831,7 @@ function AgendaView({
   items: Item[];
   updateItem: (id: string, patch: Patch, baseline?: Item) => void;
   openOriginal: (item: Item) => void;
+  cache: TabCache;
   active: boolean;
   dashboard?: DashboardProps;
   zoomPreferenceKey: string;
@@ -3806,9 +3845,9 @@ function AgendaView({
     () => new Date(today.getFullYear(), today.getMonth(), 1),
   );
   const [selectedDate, setSelectedDate] = useState(todayKey);
-  const monthKey = dashboard ? dashboard.today.slice(0, 7) : dateKey(monthCursor).slice(0, 7);
+  const monthKey = dashboard || !agendaActive ? todayKey.slice(0, 7) : dateKey(monthCursor).slice(0, 7);
   const loadMonth = useMemo(() => parseDateKey(monthKey + "-01"), [monthKey]);
-  const quercus = useQuercusAgenda(loadMonth, authenticatedFetch, agendaActive);
+  const quercus = useQuercusAgenda(loadMonth, authenticatedFetch, cache, todayKey, agendaActive);
   const dayQuercusEntries = quercus.byDate.get(selectedDate) ?? [];
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [selectedGoogleEventId, setSelectedGoogleEventId] = useState<string | null>(null);
@@ -3923,74 +3962,55 @@ function AgendaView({
     });
   }, [monthCursor]);
 
-  const loadGoogleCalendar = useCallback(async () => {
+  const loadGoogleCalendar = useCallback(async (force = true) => {
     if (googleMutating.current) return;
     const requestId = ++googleRequestId.current;
-    setGoogleCalendar((current) => ({ ...current, loading: true }));
+    if (force) setGoogleCalendar(current => ({ ...current, loading: true }));
     const first = new Date(loadMonth.getFullYear(), loadMonth.getMonth(), 1);
     first.setDate(first.getDate() - 8);
     const last = new Date(loadMonth.getFullYear(), loadMonth.getMonth() + 1, 1);
     last.setDate(last.getDate() + 8);
+    const range = `from=${dateKey(first)}&to=${dateKey(last)}`;
+    type Snapshot = { events: GoogleCalendarEvent[]; connection: GoogleConnectionState };
     try {
-      const response = await authenticatedFetch(
-        `/api/calendar/google?from=${dateKey(first)}&to=${dateKey(last)}`,
-        { cache: "no-store" },
-      );
-      const result = (await response.json()) as {
-        configured?: boolean;
-        connected?: boolean;
-        calendarEmail?: string;
-        events?: GoogleCalendarEvent[];
-        error?: string;
-        needsReconnect?: boolean;
-        tasksError?: string;
-        tasksNeedReconnect?: boolean;
-        tasksApiDisabled?: boolean;
-      };
-      if (requestId !== googleRequestId.current) return;
-      if (!response.ok) {
-        setGoogleCalendar((current) => ({ ...current, loading: false, ready: true,
-          error: result.error === "Bad Request" ? "Google could not refresh. Try again or reconnect in these settings." : result.error || "Google could not refresh. Try again shortly.",
-          needsReconnect: Boolean(result.needsReconnect),
-        }));
-        return;
-      }
-      setGoogleEvents((current) => mergeGoogleAgenda(current, result));
-      setGoogleCalendar({
-        configured: result.configured !== false,
-        connected: Boolean(result.connected),
-        calendarEmail: result.calendarEmail ?? "",
-        loading: false, ready: true,
-        error: result.error ?? "",
-        needsReconnect: Boolean(result.needsReconnect),
-        tasksError: result.tasksError ?? "",
-        tasksNeedReconnect: Boolean(result.tasksNeedReconnect),
-        tasksApiDisabled: Boolean(result.tasksApiDisabled),
-      });
+      await cache.read<Snapshot>("google", todayKey, range, force, async previous => {
+        const response = await authenticatedFetch(`/api/calendar/google?${range}`, { cache: "no-store" });
+        const result = await response.json();
+        if (response.status === 401 || response.status === 403) {
+          if (requestId === googleRequestId.current) {
+            cache.invalidate("google");
+            googleRequestId.current++;
+            setGoogleEvents([]);
+            setGoogleCalendar(current => ({ ...current, connected: false, calendarEmail: "", ready: true, loading: false, error: "Sign in to refresh your calendar." }));
+          }
+          throw new Error("Calendar authorization expired");
+        }
+        if (!response.ok && !result.needsReconnect) throw new Error("Google refresh failed");
+        if (typeof result.connected !== "boolean" || !Array.isArray(result.events)) throw new Error("Invalid Google response");
+        const connection = {
+          configured: result.configured !== false, connected: result.connected,
+          calendarEmail: result.calendarEmail ?? "", loading: false, ready: true,
+          error: result.error ?? "", needsReconnect: Boolean(result.needsReconnect),
+          tasksError: result.tasksError ?? "", tasksNeedReconnect: Boolean(result.tasksNeedReconnect),
+          tasksApiDisabled: Boolean(result.tasksApiDisabled),
+        };
+        const same = previous?.connection.calendarEmail === connection.calendarEmail;
+        return { connection, events: connection.needsReconnect ? [] :
+          mergeGoogleAgenda(same ? previous?.events ?? [] : [], result) };
+      }, data => {
+        if (requestId !== googleRequestId.current) return;
+        setGoogleEvents(data.events);
+        setGoogleCalendar(data.connection);
+      }, data => data.connection.connected && !data.connection.needsReconnect
+        ? "connected:" + data.connection.calendarEmail : "unavailable");
     } catch {
       if (requestId !== googleRequestId.current) return;
-      setGoogleCalendar((current) => ({
-        ...current,
-        loading: false,
-        ready: true,
-        error: "Google Calendar is temporarily unavailable. Your loaded events are still available.",
-      }));
+      setGoogleCalendar(current => ({ ...current, loading: false, ready: true,
+        error: "Google Calendar could not refresh. Loaded events may be out of date." }));
     }
-  }, [authenticatedFetch, loadMonth]);
+  }, [authenticatedFetch, cache, loadMonth, todayKey]);
 
-  useEffect(() => {
-    if (!agendaActive) return;
-    const frame = window.requestAnimationFrame(() => {
-      void loadGoogleCalendar();
-    });
-    const refresh = () => { void loadGoogleCalendar(); };
-    window.addEventListener("focus", refresh);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("focus", refresh);
-      googleRequestId.current += 1;
-    };
-  }, [loadGoogleCalendar, agendaActive]);
+  useAgendaRefresh(loadGoogleCalendar, agendaActive);
 
   const connectGoogleCalendar = async () => {
     if (googleMutating.current) return;
@@ -4003,6 +4023,7 @@ function AgendaView({
       });
       const result = await response.json() as { url?: string; error?: string };
       if (!response.ok || !result.url) throw new Error(result.error || "Google could not start connecting. Try again.");
+      cache.invalidate("google");
       window.location.assign(result.url);
     } catch (error) {
       googleMutating.current = false;
@@ -4019,6 +4040,7 @@ function AgendaView({
     try {
       const response = await authenticatedFetch("/api/calendar/google", { method: "DELETE" });
       if (!response.ok) throw new Error("Google could not disconnect. Try again.");
+      cache.invalidate("google");
       setGoogleEvents([]);
       setSelectedGoogleEventId(null);
       setGoogleCalendar((current) => ({ ...current, connected: false, calendarEmail: "", loading: false, ready: true, error: "", needsReconnect: false, tasksError: "", tasksNeedReconnect: false, tasksApiDisabled: false }));
