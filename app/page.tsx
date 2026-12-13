@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  type ComponentPropsWithRef,
   FormEvent,
   KeyboardEvent,
   MouseEvent as ReactMouseEvent,
@@ -413,6 +414,56 @@ function sortVisibleItems(items: Item[], mode: SortMode) {
     .sort((a, b) => compareVisibleItems(a, b, mode))
     .forEach(appendBranch);
   return result;
+}
+
+const captureHints = ["Capture a thought…", "Paste a link…", "What needs your attention?", "Start with one clear line…"];
+
+function QuickCapture(props: ComponentPropsWithRef<"input">) {
+  const [focused, setFocused] = useState(false);
+  const [hint, setHint] = useState(captureHints[0]);
+  const idle = !focused && !props.value;
+
+  useEffect(() => {
+    if (!idle) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let timeout: number;
+    let index = 0;
+    let length = captureHints[0].length;
+    let deleting = true;
+
+    function tick() {
+      length += deleting ? -1 : 1;
+      setHint(captureHints[index].slice(0, length));
+      if (!length) {
+        index = (index + 1) % captureHints.length;
+        deleting = false;
+        timeout = window.setTimeout(tick, 300);
+      } else if (length === captureHints[index].length) {
+        deleting = true;
+        timeout = window.setTimeout(tick, 2200);
+      } else {
+        timeout = window.setTimeout(tick, deleting ? 34 : 72);
+      }
+    }
+
+    function restart() {
+      window.clearTimeout(timeout);
+      index = 0;
+      length = captureHints[0].length;
+      deleting = true;
+      setHint(captureHints[0]);
+      if (!motion.matches) timeout = window.setTimeout(tick, 2200);
+    }
+    restart();
+    motion.addEventListener("change", restart);
+    return () => {
+      window.clearTimeout(timeout);
+      motion.removeEventListener("change", restart);
+    };
+  }, [idle]);
+
+  return <input {...props} placeholder={idle ? hint : captureHints[0]}
+    onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />;
 }
 
 export default function Home() {
@@ -2263,10 +2314,9 @@ export default function Home() {
           {activeView !== "agenda" && activeView !== "daily" && activeView !== "dashboard" && (
             <form className="capture" onSubmit={handleCapture}>
               <span className="capture-plus">+</span>
-              <input
+              <QuickCapture
                 ref={captureRef}
                 aria-label="Quick capture"
-                placeholder="Capture a thought… Paste a link…"
                 value={capture}
                 onChange={(event) => setCapture(event.target.value)}
               />
@@ -2568,6 +2618,7 @@ export default function Home() {
                     <div className="group-body">
                       {groupItems.filter(item => !hiddenBranchItems.has(item.id)).map((item) => (
                         <ItemLine
+                          hideGroupName={activeView === "projects"}
                           key={item.id}
                           item={item}
                           branch={branchLayouts.get(item.id)!}
@@ -4725,6 +4776,7 @@ function InlineAdd({ onAdd }: { onAdd: (value: string) => void }) {
 }
 
 function ItemLine({
+  hideGroupName = false,
   markTouched,
   item,
   branch,
@@ -4742,6 +4794,7 @@ function ItemLine({
   onDrop,
 }: {
   item: Item;
+  hideGroupName?: boolean;
   branch: BranchLayout;
   markTouched: () => void;
   branchFolded: boolean;
@@ -5041,7 +5094,7 @@ function ItemLine({
               Archived {new Date(item.archivedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
             </span>
           )}
-          {!item.archived && item.section !== "now" && <span className="group-tag">{item.groupName}</span>}
+          {!hideGroupName && !item.archived && item.section !== "now" && <span className="group-tag">{item.groupName}</span>}
           {((item.sharedWith ?? []).length > 0 || !canDelete) && item.ownerId && (
             <button
               type="button"

@@ -328,6 +328,8 @@ dialog.focus-room { width: 100vw; height: 100dvh; max-width: none; max-height: n
 .wilderness > *,.flock svg { position: absolute; }
 .flock { top: 35%; width: 100%; color: #4d4f40; transform: translateX(76%); }
 .focus-banner .flock { top: 17%; scale: .64; transform-origin: 100% center; }
+.flock.distant { top: 54%; scale: .7; transform-origin: right; opacity: .76; transform: translateX(47%); }
+.focus-banner .flock.distant { top: 23%; scale: .46; transform: translateX(10%); }
 .haze { width: 65%; height: 24%; left: -9%; bottom: 9%; background: radial-gradient(ellipse,#fffef5a8,transparent 68%); }
 .pollen { background: #ffe9ae; width: 3px; height: 3px; box-shadow: 0 0 5px 1px #fff5d7; border-radius: 50%; opacity: 0; }
 .glint { border-radius: 50%; background: white; height: 1.5px; opacity: 0; }
@@ -335,12 +337,18 @@ dialog.focus-room { width: 100vw; height: 100dvh; max-width: none; max-height: n
 .focus-banner .glint { margin-left: 12%; }
 .focus-banner .haze { left: 38%; }
 @keyframes ii-cross { 0% {transform: translate(105%,20px)} 46% {transform: translate(51%,-24px)} 100% {transform: translate(-12%,9px)} }
+@keyframes ii-glide {
+  0% { transform: translate(103%, 0); }
+  60% { transform: translate(25%, -19px); }
+  92%,100% { transform: translate(-20%, 12px); opacity: 0; }
+}
 @keyframes ii-wing { 0%,30%,100% {transform: scaleY(1)} 15% {transform: scaleY(-.6)} 46% {transform: scaleY(-.35)} 63% {transform: scaleY(.85)} }
 @keyframes ii-mist { from {transform:translateX(-23%);opacity:.35} to {transform:translateX(43%);opacity:.9} }
 @keyframes ii-float { 25%,60% {opacity:.8} to {transform:translate(var(--drift),-122px)} }
 @keyframes ii-light { 0%,55%,100% {opacity:0;transform:scaleX(.25)} 78% {opacity:.96;transform:translateX(6px) scaleX(1.1)} }
 @media(prefers-reduced-motion:no-preference) {
   .wilderness[data-still=false] .flock { animation: ii-cross 48s -8s linear infinite; }
+  .wilderness[data-still=false] .flock.distant { animation: ii-glide 67s -22s linear infinite; }
   .wilderness[data-still=false] .flock svg { animation: ii-wing 2.7s ease-in-out infinite; }
   .wilderness[data-still=false] .haze { animation: ii-mist 24s ease-in-out infinite alternate; }
   .wilderness[data-still=false] .pollen { animation: ii-float linear infinite; }
@@ -450,6 +458,7 @@ dialog.focus-room { width: 100vw; height: 100dvh; max-width: none; max-height: n
   .focus-body { padding: 2vh 15px 8vh; }
   .focus-body h2 { font-size: 30px; }
   .flock { top: 53%; }
+  .flock.distant { top: 64%; }
   .focus-banner .flock { top: 13%; }
   .focus-body .db-tools { gap: 6px; }
   .focus-body .db-primary,.focus-body .db-secondary { padding: 0 10px; }
