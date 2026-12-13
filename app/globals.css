@@ -615,34 +615,6 @@ select:focus-visible {
   transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
 }
 
-.capture-typewriter {
-  position: absolute;
-  left: 52px;
-  top: 50%;
-  max-width: calc(100% - 190px);
-  overflow: hidden;
-  color: #958f84;
-  font: 14px/1.3 var(--serif);
-  pointer-events: none;
-  text-overflow: ellipsis;
-  transform: translateY(-50%);
-  white-space: nowrap;
-}
-
-.capture-typewriter i {
-  display: inline-block;
-  width: 1px;
-  height: 1em;
-  margin-left: 2px;
-  background: var(--copper);
-  animation: caret-blink .75s steps(1) infinite;
-  vertical-align: -.12em;
-}
-
-@keyframes caret-blink {
-  50% { opacity: 0; }
-}
-
 .capture:focus-within {
   border-color: var(--steel-light);
   box-shadow: 0 10px 26px rgba(36,34,30,.08);
@@ -5032,12 +5004,6 @@ select:focus-visible {
 
   .agenda-event:nth-child(n + 3) {
     display: none;
-  }
-
-  .capture-typewriter {
-    left: 42px;
-    max-width: calc(100% - 95px);
-    font-size: 12px;
   }
 
   .sort-control > span {

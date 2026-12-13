@@ -16,16 +16,20 @@ import { supabase } from "@/lib/supabase";
 import { mergeGoogleAgenda, type GoogleAgendaEntry } from "@/lib/google-agenda";
 import { useQuercusAgenda, QuercusEntries, QuercusDetails } from "@/app/components/quercus-agenda";
 import { AgendaConnections, type GoogleConnectionState } from "@/app/components/agenda-connections";
+import { Dashboard, type DashboardProps } from "./components/dashboard";
+import { AgendaWeek } from "./components/agenda-week";
+import { Glyph } from "./components/glyph";
+import { focusChoices, minutesOfDay, type Slot, type Day } from "@/lib/dashboard";
 import { AgendaDialog } from "@/app/components/agenda-dialog";
 import { quercusComplete, quercusStatus } from "@/lib/quercus-agenda";
 import { WorkspaceSync, migrateWorkspaceCache, type WorkspaceConflict } from "@/lib/workspace-sync";
 import { getBranchItems, getArchivePatches, getArchiveViewItems, getBranchLayouts, getCompletionPatches, isBranchParent, type BranchLayout } from "@/lib/item-branches";
 
 type Section = "now" | "projects" | "library";
-type View = Section | "archive" | "agenda" | "daily";
+type View = Section | "dashboard" | "archive" | "agenda" | "daily";
 type Priority = "none" | "high" | "medium" | "low";
 type SortMode = "manual" | "priority" | "recent";
-type AgendaMode = "calendar" | "priority";
+type AgendaMode = "week" | "calendar" | "priority";
 type DailyMode = "today" | "tracker";
 type SelectionRect = {
   left: number;
@@ -139,13 +143,14 @@ type CollaborationState = {
   shared: Collaboration[];
 };
 
-const views: { id: View; label: string; mark: string }[] = [
-  { id: "now", label: "Now", mark: "01" },
-  { id: "projects", label: "Projects", mark: "02" },
-  { id: "library", label: "Library", mark: "03" },
-  { id: "agenda", label: "Agenda", mark: "04" },
-  { id: "daily", label: "Daily", mark: "05" },
-  { id: "archive", label: "Archive", mark: "06" },
+const views: { id: View; label: string }[] = [
+  { id: "dashboard", label: "Dashboard" },
+  { id: "now", label: "Now" },
+  { id: "agenda", label: "Agenda" },
+  { id: "daily", label: "Daily" },
+  { id: "projects", label: "Projects" },
+  { id: "library", label: "Library" },
+  { id: "archive", label: "Archive" },
 ];
 
 const weekdayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -163,13 +168,6 @@ const SORT_KEY = "ink-and-iron-sort-mode";
 const GROUP_ORDER_KEY = "ink-and-iron-group-order";
 const LIBRARY_FLAT_KEY = "ink-and-iron-library-flat";
 const AGENDA_ZOOM_KEY = "ink-and-iron-agenda-zoom";
-const capturePhrases = [
-  "Capture a thought…",
-  "Paste a link…",
-  "What needs your attention?",
-  "Start with one clear line…",
-];
-
 function isUrl(value: string) {
   try {
     const parsed = new URL(value);
@@ -469,9 +467,14 @@ export default function Home() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectionRect, setSelectionRect] = useState<SelectionRect | null>(null);
   const [selecting, setSelecting] = useState(false);
-  const [capturePhrase, setCapturePhrase] = useState(0);
-  const [captureCharacters, setCaptureCharacters] = useState(0);
-  const [captureDeleting, setCaptureDeleting] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [today, setToday] = useState(() => dateKey(new Date()));
+  useEffect(() => {
+    const checkDay = () => setToday(dateKey(new Date()));
+    const timer = window.setInterval(checkDay, 30000);
+    window.addEventListener("focus", checkDay);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", checkDay); };
+  }, []);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const captureRef = useRef<HTMLInputElement | null>(null);
   const marqueeCleanupRef = useRef<(() => void) | null>(null);
@@ -976,27 +979,8 @@ export default function Home() {
   }, [groupOrder, libraryFlat, preferencesReady, session, sortMode]);
 
   useEffect(() => {
-    const phrase = capturePhrases[capturePhrase];
-    let delay = captureDeleting ? 32 : 62;
-    if (!captureDeleting && captureCharacters === phrase.length) delay = 1450;
-    if (captureDeleting && captureCharacters === 0) delay = 280;
-    const timer = window.setTimeout(() => {
-      if (!captureDeleting && captureCharacters < phrase.length) {
-        setCaptureCharacters((count) => count + 1);
-      } else if (!captureDeleting) {
-        setCaptureDeleting(true);
-      } else if (captureCharacters > 0) {
-        setCaptureCharacters((count) => count - 1);
-      } else {
-        setCaptureDeleting(false);
-        setCapturePhrase((index) => (index + 1) % capturePhrases.length);
-      }
-    }, delay);
-    return () => window.clearTimeout(timer);
-  }, [captureCharacters, captureDeleting, capturePhrase]);
-
-  useEffect(() => {
     const focusSearch = (event: globalThis.KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
       if (event.key === "Escape") {
         marqueeCleanupRef.current?.();
         setSelectedIds(new Set());
@@ -1474,7 +1458,7 @@ export default function Home() {
       return sortVisibleItems(results, sortMode);
     }
     if (activeView === "archive") return sortVisibleItems(archiveViewItems.filter((item) => item.archived), sortMode);
-    if (activeView === "agenda" || activeView === "daily") return [];
+    if (activeView === "agenda" || activeView === "daily" || activeView === "dashboard") return [];
     return sortVisibleItems(
       archiveViewItems.filter((item) => item.section === activeView && !item.archived),
       sortMode,
@@ -1519,24 +1503,24 @@ export default function Home() {
 
   const counts = useMemo(
     () => {
-      const today = dateKey(new Date());
       const finishedToday = new Set(
         dailyCompletions
           .filter((completion) => completion.completionDate === today)
           .map((completion) => completion.dailyId),
       );
       return {
-        now: archiveViewItems.filter((item) => item.section === "now" && !item.archived && !item.completed).length,
+        dashboard: null,
+        now: focusChoices(archiveViewItems.filter(item => item.section === "now")).length,
         projects: new Set(archiveViewItems.filter((item) => item.section === "projects" && !item.archived).map((item) => item.groupName)).size,
         library: archiveViewItems.filter((item) => item.section === "library" && !item.archived).length,
         archive: archiveViewItems.filter((item) => item.archived).length,
         agenda: archiveViewItems.filter((item) => item.dueDate && !item.archived && !item.completed).length,
-        daily: dailyItems.filter(
-          (item) => isDailyScheduled(item, today) && !finishedToday.has(item.id),
+        daily: dailyExclusions.some(entry => entry.date === today) ? 0 : dailyItems.filter(
+          (item) => isDailyDueOn(item, today, dailyCompletions) && !finishedToday.has(item.id),
         ).length,
       };
     },
-    [dailyCompletions, dailyItems, archiveViewItems],
+    [dailyCompletions, dailyExclusions, dailyItems, archiveViewItems, today],
   );
 
   const groups = useMemo(() => {
@@ -1773,19 +1757,24 @@ export default function Home() {
     });
   };
 
-  const viewTitle = query
-    ? "Search"
-    : activeView === "now"
-      ? "Now"
-      : activeView === "projects"
-        ? "Projects"
-        : activeView === "library"
-          ? "Library"
-          : activeView === "agenda"
-            ? "Agenda"
-            : activeView === "daily"
-              ? "Daily"
-              : "Archive";
+  const viewTitle = query ? "Search" : views.find(view => view.id === activeView)?.label;
+  const showDashboard = activeView === "dashboard" && !query;
+  const dashboardActions = useMemo(() => {
+    if (!showDashboard) return [];
+    return focusChoices([
+      ...sortVisibleItems(archiveViewItems.filter(t => t.section === "now" && !t.archived), sortMode),
+      ...sortVisibleItems(archiveViewItems.filter(t => t.section === "projects" && !t.archived), sortMode),
+    ]);
+  }, [showDashboard, archiveViewItems, sortMode]);
+
+  const changeView = (view: View) => {
+    setActiveView(view);
+    setMoreOpen(false);
+    setAccountOpen(false);
+    setQuery("");
+    setSelectedIds(new Set());
+    window.scrollTo({ top: 0 });
+  };
 
   const quickAddFor = (view: View) => {
     setActiveView(view);
@@ -1798,13 +1787,24 @@ export default function Home() {
       setShowNewCollection(true);
       return;
     }
-    if (view === "archive" || view === "agenda" || view === "daily") return;
+    if (view === "archive" || view === "agenda" || view === "daily" || view === "dashboard") return;
     void createItem("New item", view, "", null, 0, null, null, true);
   };
 
   const openOriginalItem = useCallback((item: Item) => {
     setQuery("");
     setActiveView(item.section);
+    setFoldedBranches(current => {
+      const next = new Set(current);
+      let parent = item.parentId;
+      const seen = new Set<string>();
+      while (parent && !seen.has(parent)) {
+        seen.add(parent);
+        next.delete(parent);
+        parent = itemsRef.current.find(row => row.id === parent)?.parentId ?? null;
+      }
+      return next;
+    });
     if (item.section === "library") setLibraryFlat(false);
     if (item.groupName) {
       setCollapsed((current) => {
@@ -1972,6 +1972,34 @@ export default function Home() {
     return <AuthScreen />;
   }
 
+  const dashboard: DashboardProps | undefined = showDashboard ? {
+    userId: session.user.id, today, actions: dashboardActions,
+    queue: dashboardActions.filter(t => t.section === "now"),
+    labels: new Map(items.map(t => [t.id, t.content])),
+    dailyLoading, excluded: dailyExclusions.some(entry => entry.date === today),
+    routines: dailyItems.filter(t => isDailyDueOn(t, today, dailyCompletions)).map(t => ({
+      id: t.id, content: t.content, target: t.weeklyTarget,
+      count: weeklyCompletionCount(t, dailyCompletions, today),
+      done: dailyCompletions.some(c => c.dailyId === t.id && c.completionDate === today),
+    })),
+    open: changeView,
+    openTask: id => {
+      const item = itemsRef.current.find(t => t.id === id);
+      if (item) openOriginalItem(item);
+    },
+    capture: () => {
+      changeView("now");
+      window.requestAnimationFrame(() => captureRef.current?.focus());
+    },
+    complete: id => {
+      const current = itemsRef.current;
+      const item = current.find(t => t.id === id);
+      if (!item || item.archived || item.completed || current.some(t => t.parentId === id && !t.completed && isBranchParent(item,t))) return;
+      updateItem(id, { completed: true });
+    },
+    completeDaily: completeDailyItem,
+  } : undefined;
+
   return (
     <main
       className={`workspace ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${selecting ? "is-selecting" : ""}`}
@@ -1985,23 +2013,26 @@ export default function Home() {
 
         <nav aria-label="Workspace sections">
           {views.map((view) => (
-            <div className="nav-row" key={view.id}>
+            <div className={`nav-row nav-${view.id}`} key={view.id}>
               <button
                 className={`nav-item ${activeView === view.id && !query ? "active" : ""}`}
-                onClick={() => {
-                  setActiveView(view.id);
-                  setQuery("");
-                }}
+                onClick={() => changeView(view.id)}
+                title={view.label}
+                aria-label={view.label}
+                aria-current={activeView === view.id && !query ? "page" : undefined}
               >
-                <span className="nav-mark">{view.mark}</span>
+                <span className="nav-mark"><Glyph name={view.id} /></span>
                 <span>{view.label}</span>
-                <em>{counts[view.id]}</em>
+                {counts[view.id] !== null && <em>{counts[view.id]}</em>}
               </button>
-              {view.id !== "archive" && view.id !== "agenda" && view.id !== "daily" && (
+              {(view.id === "now" || view.id === "projects" || view.id === "library") && (
                 <button className="nav-plus" aria-label={`Add to ${view.label}`} onClick={() => quickAddFor(view.id)}>+</button>
               )}
             </div>
           ))}
+          <button className={`nav-item nav-more ${["projects","library","archive"].includes(activeView) ? "active" : ""}`} onClick={() => setMoreOpen(true)}>
+            <Glyph name="menu"/><span>More</span>
+          </button>
         </nav>
 
         <QuickLinks
@@ -2014,6 +2045,15 @@ export default function Home() {
         </button>
         <button className="sidebar-resize" onPointerDown={resizeSidebar} aria-label="Resize sidebar" />
       </aside>
+
+      {moreOpen && <AgendaDialog title="Workspace" onClose={() => setMoreOpen(false)}>
+        <div className="mobile-views">
+          {views.slice(4).map(view => <button type="button" key={view.id} onClick={() => changeView(view.id)}>
+            <Glyph name={view.id}/>{view.label}<small>{counts[view.id]}</small>
+          </button>)}
+          <QuickLinks links={quickLinks} onEdit={slot => {setMoreOpen(false);setQuickLinkSlot(slot);}} />
+        </div>
+      </AgendaDialog>}
 
       {quickLinkSlot !== null && (
         <QuickLinkEditor
@@ -2061,15 +2101,15 @@ export default function Home() {
       <section className="canvas">
         <header className="topbar">
           <div className="topbar-title">
-            <span aria-hidden="true">{"//"}</span>
+            <Glyph name={query ? "search" : activeView} size={19} />
             <strong>{viewTitle}</strong>
           </div>
           <div className="topbar-tools">
-            {activeView !== "agenda" && activeView !== "daily" && (
+            {activeView !== "agenda" && activeView !== "daily" && activeView !== "dashboard" && (
               <button
                 type="button"
                 className={`sort-control sort-${sortMode}`}
-                aria-label={`Filter by ${sortModeLabels[sortMode]}. Click to switch to ${
+                aria-label={`Sort by ${sortModeLabels[sortMode]}. Click to switch to ${
                   sortModeLabels[
                     sortModeOrder[
                       (sortModeOrder.indexOf(sortMode) + 1) % sortModeOrder.length
@@ -2078,17 +2118,16 @@ export default function Home() {
                 }.`}
                 onClick={cycleSortMode}
               >
-                <span>Filter by</span>
+                <Glyph name="sort" size={16}/>
                 <strong>{sortModeLabels[sortMode]}</strong>
-                <i aria-hidden="true">↻</i>
               </button>
             )}
             <label className="search">
-              <span aria-hidden="true">⌕</span>
+              <Glyph name="search" size={17}/>
               <input
                 ref={searchRef}
                 aria-label="Search everything"
-                placeholder="Search everything"
+                placeholder="Search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
@@ -2207,32 +2246,27 @@ export default function Home() {
           </section>
         )}
 
-        <div className="document" onPointerDown={startMarquee}>
-          {activeView !== "agenda" && activeView !== "daily" && (
+        <div className={`document view-${query ? "search" : activeView}`} onPointerDown={showDashboard ? undefined : startMarquee}>
+          {activeView !== "agenda" && activeView !== "daily" && activeView !== "dashboard" && (
             <form className="capture" onSubmit={handleCapture}>
               <span className="capture-plus">+</span>
               <input
                 ref={captureRef}
                 aria-label="Quick capture"
-                placeholder=""
+                placeholder="Capture a thought… Paste a link…"
                 value={capture}
                 onChange={(event) => setCapture(event.target.value)}
               />
-              {!capture && (
-                <span className="capture-typewriter" aria-hidden="true">
-                  {capturePhrases[capturePhrase].slice(0, captureCharacters)}
-                  <i />
-                </span>
-              )}
               <button type="submit">Add to Now <span>↵</span></button>
             </form>
           )}
 
-          {!loading && <div hidden={activeView !== "agenda" || Boolean(query)}>
+          {!loading && <div hidden={(activeView !== "agenda" && !showDashboard) || Boolean(query)}>
             <AgendaView
               key={session.user.id}
-              active={activeView === "agenda" && !query}
-              items={items}
+              active={(activeView === "agenda" || showDashboard) && !query}
+              dashboard={dashboard}
+              items={archiveViewItems}
               updateItem={updateItem}
               openOriginal={openOriginalItem}
               zoomPreferenceKey={`${AGENDA_ZOOM_KEY}:${session.user.id}`}
@@ -2244,7 +2278,7 @@ export default function Home() {
             <div className="loading-lines" aria-label="Loading workspace">
               <span /><span /><span /><span />
             </div>
-          ) : !query && activeView === "agenda" ? null : !query && activeView === "daily" ? (
+          ) : !query && (activeView === "agenda" || showDashboard) ? null : !query && activeView === "daily" ? (
             <DailyView
               items={dailyItems}
               completions={dailyCompletions}
@@ -2495,7 +2529,7 @@ export default function Home() {
                             setShareProjectTarget(name);
                           }}
                         >
-                          <span aria-hidden="true">📧</span>
+                          <Glyph name="share" size={15}/>
                         </button>
                       )}
                       {name !== "Unsorted" && groupItems.some((item) => item.ownerId === session.user.id) && (
@@ -3688,6 +3722,7 @@ function AgendaView({
   updateItem,
   openOriginal,
   active: agendaActive,
+  dashboard,
   zoomPreferenceKey,
   authenticatedFetch,
 }: {
@@ -3695,18 +3730,21 @@ function AgendaView({
   updateItem: (id: string, patch: Patch, baseline?: Item) => void;
   openOriginal: (item: Item) => void;
   active: boolean;
+  dashboard?: DashboardProps;
   zoomPreferenceKey: string;
   authenticatedFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 }) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const todayKey = dateKey(today);
-  const [mode, setMode] = useState<AgendaMode>("calendar");
+  const [mode, setMode] = useState<AgendaMode>("week");
   const [monthCursor, setMonthCursor] = useState(
     () => new Date(today.getFullYear(), today.getMonth(), 1),
   );
   const [selectedDate, setSelectedDate] = useState(todayKey);
-  const quercus = useQuercusAgenda(monthCursor, authenticatedFetch, agendaActive);
+  const monthKey = dashboard ? dashboard.today.slice(0, 7) : dateKey(monthCursor).slice(0, 7);
+  const loadMonth = useMemo(() => parseDateKey(monthKey + "-01"), [monthKey]);
+  const quercus = useQuercusAgenda(loadMonth, authenticatedFetch, agendaActive);
   const dayQuercusEntries = quercus.byDate.get(selectedDate) ?? [];
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [selectedGoogleEventId, setSelectedGoogleEventId] = useState<string | null>(null);
@@ -3798,7 +3836,7 @@ function AgendaView({
   const googleEventsByDate = useMemo(() => {
     const grouped = new Map<string, GoogleCalendarEvent[]>();
     for (const event of googleEvents) {
-      const key = event.start.slice(0, 10);
+      const key = event.allDay ? event.start.slice(0, 10) : dateKey(new Date(event.start));
       if (!key) continue;
       grouped.set(key, [...(grouped.get(key) ?? []), event]);
     }
@@ -3825,9 +3863,9 @@ function AgendaView({
     if (googleMutating.current) return;
     const requestId = ++googleRequestId.current;
     setGoogleCalendar((current) => ({ ...current, loading: true }));
-    const first = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1);
+    const first = new Date(loadMonth.getFullYear(), loadMonth.getMonth(), 1);
     first.setDate(first.getDate() - 8);
-    const last = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 1);
+    const last = new Date(loadMonth.getFullYear(), loadMonth.getMonth() + 1, 1);
     last.setDate(last.getDate() + 8);
     try {
       const response = await authenticatedFetch(
@@ -3874,7 +3912,7 @@ function AgendaView({
         error: "Google Calendar is temporarily unavailable. Your loaded events are still available.",
       }));
     }
-  }, [authenticatedFetch, monthCursor]);
+  }, [authenticatedFetch, loadMonth]);
 
   useEffect(() => {
     if (!agendaActive) return;
@@ -3972,6 +4010,53 @@ function AgendaView({
     selectDate(todayKey);
   };
 
+  const showDay = (key: string, slot?: Slot) => {
+    const date = parseDateKey(key);
+    setMonthCursor(new Date(date.getFullYear(), date.getMonth(), 1));
+    selectDate(key);
+    if (slot) {
+      setSelectedItemId(slot.source === "workspace" ? slot.id : null);
+      setSelectedGoogleEventId(slot.source === "event" || slot.source === "task" ? slot.id : null);
+      setSelectedQuercusId(slot.source === "quercus" ? slot.id : null);
+    }
+  };
+
+  if (!agendaActive) return null;
+  const firstDay = parseDateKey(weekBounds(dashboard?.today ?? selectedDate).start);
+  const days: Day[] = Array.from({length: 7}, (_, offset) => {
+    const date = new Date(firstDay);
+    date.setDate(date.getDate() + offset);
+    const key = dateKey(date);
+    const slots: Slot[] = [];
+    for (const item of eventsByDate.get(key) ?? []) {
+      slots.push({id: item.id, source: "workspace", title: item.content, detail: sectionLabel(item) + " · Due"});
+    }
+    for (const event of googleEventsByDate.get(key) ?? []) {
+      const start = event.allDay ? undefined : minutesOfDay(event.start);
+      const end = start !== undefined && event.end && dateKey(new Date(event.end)) > key ? 1440 : minutesOfDay(event.end);
+      slots.push({id: event.id, source: event.kind, title: event.title, start, end,
+        detail: event.kind === "task" ? event.taskList || "Google Tasks" : event.location || "Google Calendar"});
+    }
+    for (const entry of quercus.byDate.get(key) ?? []) {
+      slots.push({id: entry.id, title: entry.title, source: "quercus", done: quercusComplete(entry),
+        detail: entry.course + " · " + quercusStatus(entry),
+        start: entry.allDay ? undefined : minutesOfDay(entry.start, "America/Toronto"),
+        end: entry.kind === "event" ? minutesOfDay(entry.end, "America/Toronto") : undefined});
+    }
+    slots.sort((a,b) => (a.start ?? -1) - (b.start ?? -1));
+    return { key, date, slots };
+  });
+  if (dashboard) {
+    const calendarNotice = googleCalendar.error || googleCalendar.tasksError || quercus.error
+      ? "Some entries may be out of date. Check Agenda connections."
+      : (!googleCalendar.ready || !quercus.ready) ? "Loading calendars…" : "";
+    return <Dashboard {...dashboard} days={days} calendarNotice={calendarNotice} agenda={(date, slot) => {
+      setMode("week");
+      showDay(date, slot);
+      dashboard.open("agenda");
+    }}/>;
+  }
+
   return (
     <section
       className="agenda-shell"
@@ -3980,6 +4065,10 @@ function AgendaView({
     >
       <div className="agenda-heading">
         <div className="agenda-tabs" role="tablist" aria-label="Agenda views">
+          <button type="button" role="tab" aria-selected={mode === "week"} className={mode === "week" ? "active" : ""} onClick={() => {
+            showDay(selectedDate);
+            setMode("week");
+          }}>Week</button>
           <button
             type="button"
             role="tab"
@@ -3987,7 +4076,7 @@ function AgendaView({
             className={mode === "calendar" ? "active" : ""}
             onClick={() => setMode("calendar")}
           >
-            Calendar
+            Month
           </button>
           <button
             type="button"
@@ -3996,7 +4085,7 @@ function AgendaView({
             className={mode === "priority" ? "active" : ""}
             onClick={() => setMode("priority")}
           >
-            PriorityView
+            Priority
           </button>
         </div>
         <div className="agenda-ticker" aria-label="Agenda summary">
@@ -4040,9 +4129,14 @@ function AgendaView({
         <QuercusDetails entry={selectedQuercus} agenda={quercus} />
       </AgendaDialog>}
 
-      {mode === "calendar" ? (
+      {mode !== "priority" ? (
         <div className="agenda-calendar-layout">
-          <div className="agenda-calendar-panel">
+          {mode === "week" ? <AgendaWeek days={days} selected={selectedDate} today={todayKey} select={showDay} goToday={goToday}
+            move={amount => {
+              const next = parseDateKey(selectedDate);
+              next.setDate(next.getDate() + amount);
+              showDay(dateKey(next));
+            }} /> : <div className="agenda-calendar-panel">
             <div className="agenda-month-head">
               <div>
                 <span>Deadline map</span>
@@ -4135,7 +4229,7 @@ function AgendaView({
                 );
               })}
             </div>
-          </div>
+          </div>}
 
           <aside className="agenda-day-panel">
             <div className="agenda-day-title">
@@ -4175,7 +4269,7 @@ function AgendaView({
                     }}
                   >
                     <i className="google-event-dot">{event.kind === "task" ? "✓" : "G"}</i>
-                    <span>{event.title}<small>{event.kind === "task" ? `Google Tasks · ${event.taskList}` : "Google Calendar"}</small></span>
+                    <span>{event.title}<small>{event.kind === "task" ? `Google Tasks · ${event.taskList}` : event.allDay ? "All day" : new Date(event.start).toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"})}</small></span>
                     <em>›</em>
                   </button>
                 ))}
@@ -4655,6 +4749,7 @@ function ItemLine({
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteEdit, setNoteEdit] = useState<{ value: string; base: Item } | null>(null);
   const noteDraft = noteEdit?.value ?? item.note ?? "";
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdOrigin = useRef<{ x: number; y: number } | null>(null);
@@ -4970,15 +5065,16 @@ function ItemLine({
           </div>
         )}
       </div>
-      <div className="line-tools">
+      <button className="line-menu" type="button" aria-label={`Options for ${item.content}`} aria-expanded={toolsOpen} onClick={() => setToolsOpen(value => !value)}>•••</button>
+      <div className={`line-tools ${toolsOpen ? "expanded" : ""}`}>
         <button className={item.bold ? "selected" : ""} aria-label="Toggle bold" onClick={() => updateItem(item.id, { bold: !item.bold })}>B</button>
-        <button className={noteOpen ? "selected" : ""} aria-label="Add note" title="Add note" onClick={() => setNoteOpen((open) => !open)}>N</button>
+        <button className={noteOpen ? "selected" : ""} aria-label="Add note" title="Add note" onClick={() => setNoteOpen((open) => !open)}><Glyph name="note" size={15}/></button>
         <button className="link-tool" aria-label="Add another link" title="Add link" onClick={addLink}>
-          <span aria-hidden="true">📎</span>
+          <Glyph name="link" size={15}/>
         </button>
         {canDelete && (
           <button className="share-tool" aria-label="Share with another user" title="Share line" onClick={onShare}>
-            <span aria-hidden="true">📧</span>
+            <Glyph name="share" size={15}/>
           </button>
         )}
         <button className="subpoint-tool" aria-label="Add sub-point" title="Add sub-point" onClick={addSubItem}>+</button>
@@ -5020,7 +5116,7 @@ function ItemLine({
             })
           }
         >
-          {item.archived ? "↺" : "□"}
+          {item.archived ? "↺" : <Glyph name="archive" size={15}/>}
         </button>
         {item.archived && canDelete && (
           <button className="delete-tool" aria-label="Delete permanently" onClick={() => deleteItem(item)}>×</button>
