@@ -5,7 +5,6 @@ import { useId, useRef } from "react";
 // Coordinates follow the 1000 × 280 lockup. Reuse its actual outlines so that
 // the lettering, ink texture and copper star match the rest of the app.
 const cuts = [210, 289, 388, 498, 656, 731, 804, 892, 1000];
-const star = "M0 -32 Q2 -2 25 0 Q2 2 0 32 Q-2 2 -25 0 Q-2 -2 0 -32Z";
 
 export function Brand({ collapsed, onExpand }: { collapsed: boolean; onExpand: () => void }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
@@ -54,14 +53,11 @@ export function Brand({ collapsed, onExpand }: { collapsed: boolean; onExpand: (
       ], { duration: 460, delay: time * .31 + i * 10, easing: ease });
     });
 
-    if (collapsed) {
-      if (pressed) part("brand-orbit").animate([
-        { strokeDasharray: "0 1", strokeDashoffset: "0" },
-        { strokeDasharray: ".72 1", strokeDashoffset: "0", offset: .45 },
-        { strokeDasharray: "0 1", strokeDashoffset: "-1" },
-      ], { duration: 860, delay: 320, easing: "ease-in-out" });
-      return;
-    }
+    if (pressed) part("brand-orbit").animate([
+      { strokeDasharray: "0 1", strokeDashoffset: "0" },
+      { strokeDasharray: ".72 1", strokeDashoffset: "0", offset: .45 },
+      { strokeDasharray: "0 1", strokeDashoffset: "-1" },
+    ], { duration: 860, delay: 320, easing: "ease-in-out" });
     svg.querySelectorAll(".brand-letter").forEach((letter, i) => {
       letter.animate([
         { transform: "none", filter: "none" },
@@ -70,21 +66,6 @@ export function Brand({ collapsed, onExpand }: { collapsed: boolean; onExpand: (
         { transform: "none", filter: "none" },
       ], { duration: pressed ? 480 : 310, delay: (pressed ? 360 : 175) + i * (pressed ? 62 : 36), easing: "ease-in-out" });
     });
-    if (pressed) {
-      const trail = part("brand-trail") as SVGPathElement;
-      // The tip and the line share the same path progress until the ink recedes.
-      const draw = { duration: 600, delay: 350, easing: "ease-in-out" };
-      trail.animate({ strokeDasharray: ["0 1", "1 1"] }, draw);
-      trail.animate({ strokeDasharray: ["1 1", "0 1"], strokeDashoffset: ["0", "-1"] },
-        { duration: 345, delay: draw.delay + draw.duration, easing: ease });
-      const length = trail.getTotalLength();
-      const frames = Array.from({ length: 49 }, (_, i) => {
-        const t = i / 48;
-        const { x, y } = trail.getPointAtLength(length * t);
-        return { transform: `translate(${x}px,${y}px) rotate(${t * 300}deg) scale(${.68 * Math.min(1, 6 * t, 6 * (1 - t))})` };
-      });
-      part("brand-comet").animate(frames, draw);
-    }
   }
 
   return <div className="brand">
@@ -101,8 +82,8 @@ export function Brand({ collapsed, onExpand }: { collapsed: boolean; onExpand: (
           <clipPath id={id+"-ink"}><path d="M0 0H118V108L180 134V280H0Z"/></clipPath>
           <clipPath id={id+"-spark"}><rect x="118" y="56" width="58" height="76"/></clipPath>
         </defs>
-        {collapsed && <path className="brand-orbit" d="M146 98C270 54 147 213 5 189C-49 178 14 106 145 98"
-          fill="none" stroke="#b65e28" strokeWidth="5" pathLength="1" strokeDasharray="0 1"/>}
+        <path className="brand-orbit" d="M146 98C270 54 147 213 5 189C-49 178 14 106 145 98"
+          fill="none" stroke="#b65e28" strokeWidth="5" pathLength="1" strokeDasharray="0 1"/>
         <g className="brand-ink">
           <use href={"#"+id+"-art"} clipPath={`url(#${id}-ink)`}/>
         </g>
@@ -110,15 +91,10 @@ export function Brand({ collapsed, onExpand }: { collapsed: boolean; onExpand: (
         <g transform="translate(145 98)" fill="#ba602d">
           {Array.from({length:6}, (_,i) => <path key={i} className="brand-ray" opacity="0" d="M-3 0L0 -22L3 0Z"/>)}
         </g>
-        {!collapsed && <>
-          {cuts.slice(1).map((end, i) => <g key={end} className="brand-letter">
-            <clipPath id={id+"-"+i}><rect x={cuts[i]} width={end-cuts[i]} height="280"/></clipPath>
-            <use href={"#"+id+"-art"} clipPath={`url(#${id}-${i})`}/>
-          </g>)}
-          <path className="brand-trail" d="M145 98C227 114 163 258 343 250S789 224 988 251"
-            stroke="#b65e28" strokeWidth="5" fill="none" pathLength="1" strokeDasharray="0 1"/>
-          <path className="brand-comet" d={star} fill="#cb702f" style={{transform:"scale(0)"}}/>
-        </>}
+        {!collapsed && cuts.slice(1).map((end, i) => <g key={end} className="brand-letter">
+          <clipPath id={id+"-"+i}><rect x={cuts[i]} width={end-cuts[i]} height="280"/></clipPath>
+          <use href={"#"+id+"-art"} clipPath={`url(#${id}-${i})`}/>
+        </g>)}
       </svg>
     </button>
   </div>;
