@@ -205,27 +205,25 @@ select:focus-visible {
 
 .nav-plus {
   position: absolute;
-  right: 8px;
+  right: 10px;
   top: 50%;
   display: grid;
   place-items: center;
   width: 24px;
   height: 24px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: 50%;
+  border: 0;
+  border-radius: 5px;
   background: transparent;
-  color: var(--paper-faint);
+  color: #686b60;
   cursor: pointer;
   transform: translateY(-50%);
-  transition: color 130ms ease, border-color 130ms ease, background 130ms ease;
+  transition: color 130ms ease, opacity 130ms ease, background 130ms ease;
 }
 
 .nav-plus:hover {
-  border-color: var(--steel);
-  background: var(--ink-raised);
-  color: var(--copper-light);
-  transform: translateY(-50%) scale(1.07);
+  background: rgba(36,34,30,.06);
+  color: #494a42;
 }
 
 .quicklinks {

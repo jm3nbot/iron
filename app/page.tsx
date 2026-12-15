@@ -2107,7 +2107,7 @@ export default function Home() {
       style={{ "--sidebar-width": `${sidebarCollapsed ? 64 : sidebarWidth}px` } as React.CSSProperties}
     >
       <aside className="rail">
-        <Brand collapsed={sidebarCollapsed} />
+        <Brand collapsed={sidebarCollapsed} onExpand={toggleSidebar} />
 
         <nav aria-label="Workspace sections">
           {views.map((view) => (
@@ -2124,7 +2124,7 @@ export default function Home() {
                 {counts[view.id] !== null && <em>{counts[view.id]}</em>}
               </button>
               {(view.id === "now" || view.id === "projects" || view.id === "library") && (
-                <button className="nav-plus" aria-label={`Add to ${view.label}`} onClick={() => quickAddFor(view.id)}>+</button>
+                <button className="nav-plus" aria-label={`Add to ${view.label}`} onClick={() => quickAddFor(view.id)}><Glyph name="plus" size={16} /></button>
               )}
             </div>
           ))}

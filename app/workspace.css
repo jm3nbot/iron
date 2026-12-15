@@ -44,15 +44,17 @@
   .rail nav { margin: 24px 0; }
   .rail .nav-projects { border-top: 1px solid #dedbd0; margin-top: 13px; padding-top: 17px; }
   .rail .nav-projects .nav-plus { margin-top: 8px; }
-  .nav-plus { right: 5px; font-size: 17px; }
+  .nav-item.active + .nav-plus { color: #8c4425; }
   .sidebar-toggle { position: static; margin: 13px 0 0 auto; flex: none; }
   .sidebar-collapsed .sidebar-toggle { margin: auto auto 0; }
   .quicklinks { padding: 15px 0 0; }
 }
 @media(hover:hover) and (min-width:901px) {
   .nav-plus { opacity: 0; }
-  .nav-row:hover .nav-plus, .nav-plus:focus-visible { opacity: 1; }
-  .nav-item { padding-right: 12px; }
+  .nav-row:hover .nav-item:not(.active) { background: rgba(36,34,30,.035); }
+  .nav-row:is(:hover,:focus-within) .nav-plus { opacity: 1; }
+  .nav-item { padding-right: 10px; }
+  .nav-item em { min-width: 24px; transition: opacity 130ms ease; }
   .nav-row:has(.nav-plus):is(:hover,:focus-within) em { opacity: 0; }
   .priority-none, .date-field:not(.has-date) { opacity: 0; transition: opacity .16s; }
   .item-line:is(:hover,:focus-within) :is(.priority-none,.date-field) { opacity: 1; }

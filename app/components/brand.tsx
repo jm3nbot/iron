@@ -7,7 +7,7 @@ import { useId, useRef } from "react";
 const cuts = [210, 289, 388, 498, 656, 731, 804, 892, 1000];
 const star = "M0 -32 Q2 -2 25 0 Q2 2 0 32 Q-2 2 -25 0 Q-2 -2 0 -32Z";
 
-export function Brand({ collapsed }: { collapsed: boolean }) {
+export function Brand({ collapsed, onExpand }: { collapsed: boolean; onExpand: () => void }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const art = useRef<SVGSVGElement>(null);
   const click = useRef<Animation | null>(null);
@@ -88,10 +88,13 @@ export function Brand({ collapsed }: { collapsed: boolean }) {
   }
 
   return <div className="brand">
-    <button type="button" className="brand-play" aria-label="Animate Ink & Iron"
+    <button type="button" className="brand-play" aria-label={collapsed ? "Expand sidebar" : "Animate Ink & Iron"}
       onPointerEnter={event => { if (event.pointerType === "mouse") play(false); }}
       onFocus={event => { if (event.currentTarget.matches(":focus-visible")) play(false); }}
-      onClick={() => play(true)}>
+      onClick={() => {
+        play(true);
+        if (collapsed) onExpand();
+      }}>
       <svg ref={art} viewBox={collapsed ? "-38 10 260 260" : "0 0 1000 280"} aria-hidden="true">
         <defs>
           <image id={id+"-art"} href="/brand/ink-and-iron-lockup-transparent.png" width="1000" height="280" />
