@@ -421,6 +421,16 @@ select:focus-visible {
   height: 44px;
 }
 
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .sidebar-collapsed .brand-play svg {
+    transition: transform 240ms cubic-bezier(.22,.72,.25,1);
+  }
+
+  .sidebar-collapsed .brand-play:is(:hover, :focus-visible) svg {
+    transform: translateY(-2px);
+  }
+}
+
 .sidebar-collapsed .nav-item {
   display: grid;
   grid-template-columns: 1fr;

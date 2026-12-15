@@ -15,7 +15,10 @@ export function Brand({ collapsed }: { collapsed: boolean }) {
   function play(pressed: boolean) {
     const svg = art.current;
     if (!svg || (!pressed && click.current?.playState === "running")) return;
-    svg.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
+    // Replay the artwork without interrupting the hover lift on the SVG.
+    svg.getAnimations({ subtree: true }).forEach(animation => {
+      if (!(animation instanceof CSSTransition)) animation.cancel();
+    });
     const part = (name: string) => svg.querySelector<SVGElement>("." + name)!;
     const spark = part("brand-spark");
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -29,7 +32,7 @@ export function Brand({ collapsed }: { collapsed: boolean }) {
     const pulse = spark.animate([
       { transform: "rotate(0deg) scale(1)" },
       { transform: "rotate(-22deg) scale(.62)", offset: .13 },
-      { transform: `rotate(${turn * .58}deg) scale(1.52)`, offset: .39 },
+      { transform: `rotate(${turn * .58}deg) scale(${collapsed && !pressed ? 1.72 : 1.52})`, offset: .39 },
       { transform: `rotate(${turn + 8}deg) scale(.94)`, offset: .69 },
       { transform: `rotate(${turn}deg) scale(1)` },
     ], { duration: time, easing: "ease-in-out" });
@@ -41,13 +44,6 @@ export function Brand({ collapsed }: { collapsed: boolean }) {
       { transform: "scale(.96,1.08) rotate(4deg)", offset: .48 },
       { transform: "none" },
     ], { duration: pressed ? 690 : 530, easing: "ease-in-out" });
-    const sweep = (line: SVGElement, duration: number, delay: number) =>
-      line.animate([
-        { strokeDasharray: "0 1", strokeDashoffset: "0" },
-        { strokeDasharray: ".72 1", strokeDashoffset: "0", offset: .45 },
-        { strokeDasharray: "0 1", strokeDashoffset: "-1" },
-      ], { duration, delay, easing: "ease-in-out" });
-    sweep(part("brand-loop"), pressed ? 680 : 500, 0);
 
     svg.querySelectorAll(".brand-ray").forEach((ray, i) => {
       const angle = i * 60 + 30;
@@ -59,7 +55,11 @@ export function Brand({ collapsed }: { collapsed: boolean }) {
     });
 
     if (collapsed) {
-      if (pressed) sweep(part("brand-orbit"), 860, 320);
+      if (pressed) part("brand-orbit").animate([
+        { strokeDasharray: "0 1", strokeDashoffset: "0" },
+        { strokeDasharray: ".72 1", strokeDashoffset: "0", offset: .45 },
+        { strokeDasharray: "0 1", strokeDashoffset: "-1" },
+      ], { duration: 860, delay: 320, easing: "ease-in-out" });
       return;
     }
     svg.querySelectorAll(".brand-letter").forEach((letter, i) => {
@@ -98,17 +98,16 @@ export function Brand({ collapsed }: { collapsed: boolean }) {
           <clipPath id={id+"-ink"}><path d="M0 0H118V108L180 134V280H0Z"/></clipPath>
           <clipPath id={id+"-spark"}><rect x="118" y="56" width="58" height="76"/></clipPath>
         </defs>
+        {collapsed && <path className="brand-orbit" d="M146 98C270 54 147 213 5 189C-49 178 14 106 145 98"
+          fill="none" stroke="#b65e28" strokeWidth="5" pathLength="1" strokeDasharray="0 1"/>}
         <g className="brand-ink">
           <use href={"#"+id+"-art"} clipPath={`url(#${id}-ink)`}/>
-          <path className="brand-loop" d="M96 216 C12 214 15 155 80 112 C152 63 89 9 57 50 C24 96 102 125 123 150 C163 200 106 231 55 204"
-            fill="none" stroke="#ce8350" strokeWidth="10" pathLength="1" strokeDasharray="0 1"/>
         </g>
         <use className="brand-spark" href={"#"+id+"-art"} clipPath={`url(#${id}-spark)`}/>
         <g transform="translate(145 98)" fill="#ba602d">
           {Array.from({length:6}, (_,i) => <path key={i} className="brand-ray" opacity="0" d="M-3 0L0 -22L3 0Z"/>)}
         </g>
-        {collapsed ? <path className="brand-orbit" d="M146 98C270 54 147 213 5 189C-49 178 14 106 145 98"
-          fill="none" stroke="#b65e28" strokeWidth="5" pathLength="1" strokeDasharray="0 1"/> : <>
+        {!collapsed && <>
           {cuts.slice(1).map((end, i) => <g key={end} className="brand-letter">
             <clipPath id={id+"-"+i}><rect x={cuts[i]} width={end-cuts[i]} height="280"/></clipPath>
             <use href={"#"+id+"-art"} clipPath={`url(#${id}-${i})`}/>
