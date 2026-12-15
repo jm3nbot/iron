@@ -110,28 +110,23 @@ select:focus-visible {
   border-bottom: 1px solid var(--iron);
 }
 
-.brand-lockup,
-.brand-mark {
-  flex: none;
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: contain;
-}
-
-.brand-lockup {
-  display: block;
+.brand-play {
   width: 100%;
-  height: 52px;
-  background-image: url("/brand/ink-and-iron-lockup-transparent.png");
-  background-position: left center;
+  max-width: 166px;
+  height: 46px;
+  display: grid;
+  align-items: center;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
 }
 
-.brand-mark {
-  display: none;
-  width: 44px;
-  height: 44px;
-  background-image: url("/brand/ink-and-iron-mark-transparent.png");
-}
+.brand-play svg { display: block; width: 100%; overflow: visible; }
+.brand-play:focus-visible { outline: 2px solid var(--copper); outline-offset: 4px; }
+.brand-ink { transform-origin: 86px 241px; }
+.brand-spark { transform-origin: 145px 98px; }
 
 .rail nav {
   display: grid;
@@ -414,7 +409,6 @@ select:focus-visible {
   padding-inline: 0;
 }
 
-.sidebar-collapsed .brand-lockup,
 .sidebar-collapsed .nav-item > span:nth-child(2),
 .sidebar-collapsed .nav-item em,
 .sidebar-collapsed .nav-plus,
@@ -422,8 +416,9 @@ select:focus-visible {
   display: none;
 }
 
-.sidebar-collapsed .brand-mark {
-  display: block;
+.sidebar-collapsed .brand-play {
+  width: 44px;
+  height: 44px;
 }
 
 .sidebar-collapsed .nav-item {

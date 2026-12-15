@@ -18,6 +18,7 @@ import { mergeGoogleAgenda, type GoogleAgendaEntry } from "@/lib/google-agenda";
 import { TabCache, clearTabSnapshots } from "@/lib/tab-cache";
 import { useAgendaRefresh, useQuercusAgenda, QuercusEntries, QuercusDetails } from "@/app/components/quercus-agenda";
 import { AgendaConnections, type GoogleConnectionState } from "@/app/components/agenda-connections";
+import { Brand } from "./components/brand";
 import { Dashboard, type DashboardProps } from "./components/dashboard";
 import { AgendaWeek } from "./components/agenda-week";
 import { Glyph } from "./components/glyph";
@@ -2106,10 +2107,7 @@ export default function Home() {
       style={{ "--sidebar-width": `${sidebarCollapsed ? 64 : sidebarWidth}px` } as React.CSSProperties}
     >
       <aside className="rail">
-        <div className="brand">
-          <span className="brand-lockup" role="img" aria-label="Ink & Iron" />
-          <span className="brand-mark" aria-hidden="true" />
-        </div>
+        <Brand collapsed={sidebarCollapsed} />
 
         <nav aria-label="Workspace sections">
           {views.map((view) => (

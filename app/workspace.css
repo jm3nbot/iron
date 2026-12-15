@@ -40,7 +40,6 @@
   .workspace .rail .nav-more { display: none; }
   .rail { padding: 27px 15px 18px; overflow-y: auto; overflow-x: hidden; }
   .brand { padding: 0 8px 22px; }
-  .brand-lockup { max-width: 166px; height: 46px; }
   .sidebar-resize { right: 0; }
   .rail nav { margin: 24px 0; }
   .rail .nav-projects { border-top: 1px solid #dedbd0; margin-top: 13px; padding-top: 17px; }
